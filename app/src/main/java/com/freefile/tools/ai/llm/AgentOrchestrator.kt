@@ -218,7 +218,8 @@ class AgentOrchestrator(context: Context) {
 
     private suspend fun runLoop() {
         var round = 0
-        while (round < MAX_TOOL_ROUNDS) {
+        val maxRounds = AgentSettings.state.value.maxToolRounds.coerceAtLeast(1)
+        while (round < maxRounds) {
             val cfg = AgentSettings.state.value
             if (!cfg.isConfigured) {
                 _phase.value = AgentPhase.NEEDS_SETUP

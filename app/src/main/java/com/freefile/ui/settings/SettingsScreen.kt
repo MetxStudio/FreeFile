@@ -18,11 +18,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Handyman
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.ManageSearch
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
@@ -32,11 +35,13 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -59,12 +64,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.os.LocaleListCompat
+import com.freefile.BuildConfig
 import com.freefile.R
 import com.freefile.core.permission.PermissionManager
 import com.freefile.core.permission.PermissionMode
 import com.freefile.data.settings.AppSettings
 import com.freefile.search.IndexState
 import com.freefile.search.SearchEngine
+import com.freefile.ui.dialogs.UpdateDialog
+import com.freefile.update.UpdateManager
 import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
 
@@ -88,6 +96,11 @@ fun SettingsScreen(
 
     var showLangDialog by remember { mutableStateOf(false) }
     var showDepthDialog by remember { mutableStateOf(false) }
+
+    // ---------- 更新相关状态 ----------
+    var updateChecking by remember { mutableStateOf(false) }
+    var updateResult by remember { mutableStateOf<UpdateManager.CheckResult?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
 
     // Shizuku 权限请求结果监听（需求 3：设置页内请求 Shizuku 授权）
     val shizukuListener = remember {
@@ -310,6 +323,43 @@ fun SettingsScreen(
 
             SectionDivider()
 
+            // ==================== 应用更新 ====================
+            SectionHeader(Icons.Rounded.Autorenew, stringResource(R.string.settings_update))
+            SwitchRow(
+                icon = { Icon(Icons.Rounded.Autorenew, null, Modifier.size(22.dp)) },
+                title = stringResource(R.string.settings_auto_check_update),
+                subtitle = stringResource(R.string.settings_auto_check_update_desc),
+                checked = settings.autoCheckUpdate
+            ) { scope.launch { AppSettings.setAutoCheckUpdate(it) } }
+            ClickRow(
+                icon = { Icon(Icons.Rounded.Refresh, null, Modifier.size(22.dp)) },
+                title = stringResource(R.string.settings_check_update),
+                subtitle = stringResource(
+                    R.string.settings_current_version,
+                    BuildConfig.VERSION_NAME,
+                    BuildConfig.VERSION_CODE
+                ),
+                onClick = {
+                    if (updateChecking) return@ClickRow
+                    updateChecking = true
+                    scope.launch {
+                        val result = UpdateManager.checkUpdate()
+                        updateResult = result
+                        updateChecking = false
+                        showUpdateDialog = true
+                    }
+                }
+            )
+            if (updateChecking) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+
+            SectionDivider()
+
             // ==================== 关于 ====================
             SectionHeader(Icons.Rounded.Info, stringResource(R.string.settings_about))
             Row(
@@ -422,6 +472,19 @@ fun SettingsScreen(
                     Text(stringResource(R.string.close))
                 }
             }
+        )
+    }
+
+    // ---------- 更新对话框（与启动自动检查共用同一组件） ----------
+    val result = updateResult
+    if (showUpdateDialog && result != null) {
+        UpdateDialog(
+            result = result,
+            onDismiss = {
+                showUpdateDialog = false
+                updateResult = null
+            },
+            onNeedPermission = onMessage
         )
     }
 }

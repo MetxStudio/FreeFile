@@ -113,6 +113,10 @@ class FileViewModel(
         val searchQuery: String = "",
         /** 搜索结果模式（深度/索引搜索时为 true）。 */
         val searchMode: Boolean = false,
+        /** 深度搜索过程中已找到的结果数（用于底部进度提示）。 */
+        val searchFound: Int = 0,
+        /** 是否有深度搜索正在进行（用于底部实时进度提示）。 */
+        val searching: Boolean = false,
         val searchOptions: SearchOptions = SearchOptions(),
         val showHidden: Boolean = false,
         val showSizes: Boolean = false,
@@ -248,6 +252,7 @@ class FileViewModel(
             it.copy(
                 loading = true, error = null, selection = emptySet(),
                 path = path, searchQuery = "", searchMode = false,
+                searching = false, searchFound = 0,
                 canBack = backStack.isNotEmpty(),
                 canForward = forwardStack.isNotEmpty()
             )
@@ -340,7 +345,10 @@ class FileViewModel(
                     it.copy(
                         entries = sorted,
                         totalCount = source.size,
-                        loading = if (resetLoading) false else it.loading
+                        loading = if (resetLoading) false else it.loading,
+                        // 普通（浅层）搜索：过滤完成即反馈匹配数量，供底部进度提示使用
+                        searchFound = if (snapshot.searchQuery.isBlank()) 0 else filtered.size,
+                        searching = false
                     )
                 }
             }
@@ -424,7 +432,7 @@ class FileViewModel(
         } else {
             // 深度/正则搜索：走 SearchEngine（索引或递归）
             searchJob?.cancel()
-            _ui.update { it.copy(searchQuery = query, searchMode = true, loading = true) }
+            _ui.update { it.copy(searchQuery = query, searchMode = true, loading = true, searching = true, searchFound = 0) }
             searchJob = viewModelScope.launch {
                 try {
                     // 是否走索引：由本次搜索对话框的复选框决定；索引未就绪或内容搜索时回退实时搜索
@@ -434,14 +442,24 @@ class FileViewModel(
                     val results: List<VfsEntry> = if (wantIndex) {
                         SearchEngine.searchIndexed(ctx, query, opts)
                     } else {
-                        SearchEngine.searchLive(_ui.value.path, query, opts)
+                        SearchEngine.searchLive(
+                            root = _ui.value.path,
+                            query = query,
+                            opts = opts,
+                            onProgress = { found, _ ->
+                                // 仅在本次查询仍有效时刷新进度，避免切换关键词后串台
+                                if (_ui.value.searchQuery == query && _ui.value.loading) {
+                                    _ui.update { it.copy(searchFound = found) }
+                                }
+                            }
+                        )
                     }
                     val sorted = results.sortedForDisplay(_ui.value.sortBy, _ui.value.sortAsc)
                     _ui.update {
-                        it.copy(entries = sorted, totalCount = results.size, loading = false)
+                        it.copy(entries = sorted, totalCount = results.size, loading = false, searching = false, searchFound = results.size)
                     }
                 } catch (e: Exception) {
-                    _ui.update { it.copy(loading = false, error = e.message ?: "N/A") }
+                    _ui.update { it.copy(loading = false, searching = false, error = e.message ?: "N/A") }
                 }
             }
         }

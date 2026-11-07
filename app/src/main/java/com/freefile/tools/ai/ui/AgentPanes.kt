@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -75,6 +77,9 @@ fun AgentSettingsPane(vm: AgentViewModel, onBack: () -> Unit) {
     var saved by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
     var showOnboarding by remember { mutableStateOf(false) }
+    var maxRounds by remember(settings.maxToolRounds) {
+        mutableStateOf(settings.maxToolRounds.toString())
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -199,6 +204,20 @@ fun AgentSettingsPane(vm: AgentViewModel, onBack: () -> Unit) {
             ToggleRow(stringResource(R.string.ai_settings_use_stream), settings.useStream, vm::setUseStream)
             ToggleRow(stringResource(R.string.ai_settings_http_log), settings.httpLogEnabled, vm::setHttpLogEnabled)
 
+            OutlinedTextField(
+                value = maxRounds,
+                onValueChange = { input ->
+                    // 仅允许数字；不设上界，由用户自行决定
+                    val digits = input.filter { it.isDigit() }.take(6)
+                    maxRounds = digits
+                    digits.toIntOrNull()?.let { if (it >= 1) vm.setMaxToolRounds(it) }
+                },
+                label = { Text(stringResource(R.string.ai_settings_max_tool_rounds)) },
+                supportingText = { Text(stringResource(R.string.ai_settings_max_tool_rounds_hint)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
+            )
             Text(
                 stringResource(R.string.ai_settings_batch_threshold) + "：${threshold.toInt()}",
                 style = MaterialTheme.typography.bodyMedium

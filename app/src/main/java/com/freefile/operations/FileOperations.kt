@@ -22,6 +22,13 @@ object FileOperations {
 
     private const val BUFFER_SIZE = 128 * 1024
 
+    /**
+     * 覆盖前备份回调：把即将被覆盖的目标移到安全位置（本地→回收站，远程→同目录 .trash）。
+     * 返回 true 表示已备份（无需再 delete）；返回 false 则回退为直接 delete。
+     * 由应用入口（FreeFileApp）注入，默认 null 即直接删除。
+     */
+    var overwriteBackup: (suspend (engine: FileEngine, path: String) -> Boolean)? = null
+
     /** 递归收集条目（目录展开为全部子孙文件+目录本身）。 */
     suspend fun flatten(entry: VfsEntry): List<VfsEntry> {
         val engine = EngineSelector.select(entry.path)
@@ -105,15 +112,31 @@ object FileOperations {
         isCancelled: () -> Boolean = { false }
     ): Int {
         val (actionMap, renameMap) = resolve(conflicts, resolution)
-        val dstEngine = EngineSelector.select(targetDir)
-
-        // 预计算总量
         val flat = entries.map { it to flatten(it) }
         val totalBytes = flat.sumOf { (_, list) -> list.sumOf { e -> if (e.isDirectory) 0 else e.size } }
         val totalFiles = flat.sumOf { (_, list) -> list.size }
+        return copyAll(flat, targetDir, actionMap, renameMap, conflicts, onProgress, isCancelled, 0, 0, totalFiles, totalBytes)
+    }
 
-        var filesDone = 0
-        var bytesDone = 0L
+    /**
+     * 复制内部实现：支持传入起始进度与总量，供 move 与 copy 共用，避免进度回退或重复统计。
+     */
+    private suspend fun copyAll(
+        flat: List<Pair<VfsEntry, List<VfsEntry>>>,
+        targetDir: String,
+        actionMap: Map<String, ConflictAction>,
+        renameMap: Map<String, String>,
+        conflicts: List<Conflict>,
+        onProgress: (filesDone: Int, totalFiles: Int, bytesDone: Long, totalBytes: Long, current: String) -> Unit,
+        isCancelled: () -> Boolean,
+        startFiles: Int,
+        startBytes: Long,
+        totalFiles: Int,
+        totalBytes: Long
+    ): Int {
+        val dstEngine = EngineSelector.select(targetDir)
+        var filesDone = startFiles
+        var bytesDone = startBytes
 
         fun tick(current: String) {
             onProgress(filesDone, totalFiles, bytesDone, totalBytes, current)
@@ -131,8 +154,11 @@ object FileOperations {
             val destPath = joinPath(targetDir, destName)
 
             if (action == ConflictAction.OVERWRITE) {
-                // 目标存在则先删除（幂等）
-                if (dstEngine.exists(destPath)) dstEngine.delete(destPath, recursive = true)
+                // 目标存在则先备份到回收站（失败回退为直接删除）
+                if (dstEngine.exists(destPath)) {
+                    val backed = overwriteBackup?.invoke(dstEngine, destPath) == true
+                    if (!backed) dstEngine.delete(destPath, recursive = true)
+                }
             } else if (action == null && dstEngine.exists(destPath) && conflicts.any { it.source.path == entry.path }) {
                 // 无决策但存在冲突：默认跳过
                 filesDone += list.size
@@ -163,7 +189,7 @@ object FileOperations {
         return filesDone
     }
 
-    /** 移动：同引擎同分区优先 rename；否则复制后删除源。 */
+    /** 移动：同引擎同分区优先 rename（瞬时），否则复制后删除源。 */
     suspend fun move(
         entries: List<VfsEntry>,
         targetDir: String,
@@ -172,15 +198,82 @@ object FileOperations {
         onProgress: (filesDone: Int, totalFiles: Int, bytesDone: Long, totalBytes: Long, current: String) -> Unit,
         isCancelled: () -> Boolean = { false }
     ): Int {
-        val copied = copy(entries, targetDir, conflicts, resolution, onProgress, isCancelled)
-        // 删除源（跳过项不删）
-        val (actionMap, _) = resolve(conflicts, resolution)
+        val (actionMap, renameMap) = resolve(conflicts, resolution)
+        val flat = entries.map { it to flatten(it) }
+        val totalBytes = flat.sumOf { (_, list) -> list.sumOf { e -> if (e.isDirectory) 0 else e.size } }
+        val totalFiles = flat.sumOf { (_, list) -> list.size }
+        val dstEngine = EngineSelector.select(targetDir)
+
+        var filesDone = 0
+        var bytesDone = 0L
+        val fallback = mutableListOf<Pair<VfsEntry, List<VfsEntry>>>()
+
+        fun tick(current: String) {
+            onProgress(filesDone, totalFiles, bytesDone, totalBytes, current)
+            if (isCancelled()) throw CancellationException("用户取消")
+        }
+
+        for ((entry, list) in flat) {
+            val action = actionMap[entry.path]
+            if (action == ConflictAction.SKIP) {
+                filesDone += list.size
+                bytesDone += list.sumOf { if (it.isDirectory) 0 else it.size }
+                continue
+            }
+            val destName = renameMap[entry.path] ?: entry.name
+            val destPath = joinPath(targetDir, destName)
+            val srcEngine = EngineSelector.select(entry.path)
+
+            // 同引擎：尝试瞬时 rename（同卷 O(1)，跨卷会抛错/返回 false 再回退到复制）
+            if (srcEngine === dstEngine) {
+                val targetExists = dstEngine.exists(destPath)
+                if (targetExists) {
+                    when {
+                        action == ConflictAction.OVERWRITE -> {
+                            val backed = overwriteBackup?.invoke(dstEngine, destPath) == true
+                            if (!backed) dstEngine.delete(destPath, recursive = true)
+                        }
+                        action == null && conflicts.any { it.source.path == entry.path } -> {
+                            filesDone += list.size
+                            continue
+                        }
+                        else -> {
+                            filesDone += list.size
+                            continue
+                        }
+                    }
+                }
+                val renamed = try {
+                    srcEngine.rename(entry.path, destPath)
+                } catch (e: Exception) {
+                    false
+                }
+                if (renamed) {
+                    filesDone += list.size
+                    bytesDone += list.sumOf { if (it.isDirectory) 0 else it.size }
+                    tick(entry.path)
+                    continue
+                }
+            }
+            fallback.add(entry to list)
+        }
+
+        val finalDone = if (fallback.isNotEmpty()) {
+            copyAll(fallback, targetDir, actionMap, renameMap, conflicts, onProgress, isCancelled, filesDone, bytesDone, totalFiles, totalBytes)
+        } else {
+            onProgress(filesDone, totalFiles, bytesDone, totalBytes, "")
+            filesDone
+        }
+
+        // 删除源（跳过项不删；rename 成功的源已不存在，exists 检查避免重复删除报错）
         for (entry in entries) {
             if (actionMap[entry.path] == ConflictAction.SKIP) continue
             val engine = EngineSelector.select(entry.path)
-            engine.delete(entry.path, recursive = entry.isDirectory)
+            if (engine.exists(entry.path)) {
+                engine.delete(entry.path, recursive = entry.isDirectory)
+            }
         }
-        return copied
+        return finalDone
     }
 
     /** 删除（递归）。 */

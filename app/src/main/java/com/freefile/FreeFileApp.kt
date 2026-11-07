@@ -13,8 +13,13 @@ import coil.request.CachePolicy
 import com.freefile.core.permission.PermissionManager
 import com.freefile.data.repo.Repository
 import com.freefile.data.settings.AppSettings
+import com.freefile.operations.FileOperations
 import com.freefile.search.SearchEngine
 import com.freefile.tools.virtualbox.VirtualBoxApp
+import com.freefile.vfs.FileEngine
+import com.freefile.vfs.joinPath
+import com.freefile.vfs.pathName
+import com.freefile.vfs.remote.RemoteEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -77,6 +82,31 @@ class FreeFileApp : VirtualBoxApp(), ImageLoaderFactory {
         Log.d(TAG, "onCreate: AppSettings ready")
         repository = Repository(this)
         Log.d(TAG, "onCreate: Repository ready")
+        // 注册覆盖前备份：本地/root/shizuku 走回收站；远程在同目录建 .trash 重命名，避免下载大文件
+        FileOperations.overwriteBackup = { engine: FileEngine, path: String ->
+            if (RemoteEngine.isRemotePath(path)) {
+                val parent = path.substringBeforeLast('/').ifEmpty { "/" }
+                val name = pathName(path)
+                val trashDir = joinPath(parent, ".trash")
+                try {
+                    engine.mkdirs(trashDir)
+                    var dest = joinPath(trashDir, name)
+                    var i = 1
+                    while (engine.exists(dest)) {
+                        val dot = name.lastIndexOf('.')
+                        val base = if (dot > 0) name.substring(0, dot) else name
+                        val ext = if (dot > 0) name.substring(dot) else ""
+                        dest = joinPath(trashDir, "$base ($i)$ext")
+                        i++
+                    }
+                    engine.rename(path, dest)
+                } catch (e: Exception) {
+                    false
+                }
+            } else {
+                repository.movePathToTrash(path)
+            }
+        }
         permissionManager = PermissionManager(this)
         Log.d(TAG, "onCreate: PermissionManager ready, init done")
         // 恢复搜索索引就绪状态（Room 中已有数据则标记为 Ready，避免重启后显示未就绪）

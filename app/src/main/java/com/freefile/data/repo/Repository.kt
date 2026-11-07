@@ -126,6 +126,20 @@ class Repository(context: Context) {
         allOk
     }
 
+    /**
+     * 按路径移入回收站（供覆盖前备份等场景使用）。
+     * 内部复用 [moveToTrash]，由引擎 stat 构造条目信息。
+     */
+    suspend fun movePathToTrash(path: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val engine = EngineSelector.select(path)
+            val entry = engine.stat(path) ?: return@withContext false
+            moveToTrash(listOf(entry))
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     /** 从回收站恢复到原位置。 */
     suspend fun restore(item: TrashItem): Boolean = withContext(Dispatchers.IO) {
         try {

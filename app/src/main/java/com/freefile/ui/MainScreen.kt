@@ -154,7 +154,9 @@ import com.freefile.ui.dialogs.PropertiesDialog
 import com.freefile.ui.dialogs.SearchSettingsDialog
 import com.freefile.ui.dialogs.TaskProgressCard
 import com.freefile.ui.dialogs.TextInputDialog
+import com.freefile.ui.dialogs.UpdateDialog
 import com.freefile.tools.unzip.CompressionEngine
+import com.freefile.update.UpdateManager
 import com.freefile.ui.files.FileClipboard
 import com.freefile.ui.files.FilterMode
 import com.freefile.ui.files.FileTypes
@@ -234,6 +236,8 @@ fun MainScreen() {
     }
     // Gallery 功能弹窗：侧拉栏入口
     var showGallery by remember { mutableStateOf(false) }
+    // 启动自动检查发现的新版本：非空时弹出更新对话框
+    val pendingUpdate by UpdateManager.pendingUpdate.collectAsState()
     // 跳转对话框
     var showJump by remember { mutableStateOf(false) }
     // 多选操作面板（需求 4：操作按钮触发，含分享/系统打开/内置模块/文件操作）
@@ -827,6 +831,19 @@ fun MainScreen() {
                     firstRun = false,
                     onAccept = {},
                     onDismiss = { showGallery = false }
+                )
+            }
+
+            // 启动自动检查发现的新版本：弹出更新提示
+            val update = pendingUpdate
+            if (update != null) {
+                UpdateDialog(
+                    result = UpdateManager.CheckResult.HasUpdate(update),
+                    onDismiss = {
+                        UpdateManager.clearPendingUpdate()
+                        UpdateManager.resetDownloadState()
+                    },
+                    onNeedPermission = { msg -> toast(msg) }
                 )
             }
 

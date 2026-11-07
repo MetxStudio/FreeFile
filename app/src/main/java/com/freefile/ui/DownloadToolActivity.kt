@@ -81,7 +81,8 @@ private fun formatBytes(bytes: Long): String {
 	return String.format(java.util.Locale.US, "$pattern %s", value, units[idx])
 }
 
-private const val TOOL_CATALOG_URL = "https://your-domain.example/json/tools.json"
+private const val TOOL_CATALOG_URL = "https://metxandroid.oss-cn-beijing.aliyuncs.com/json/tools.json"
+
 
 class DownloadToolActivity : AppCompatActivity() {
 	private val viewModel by lazy {

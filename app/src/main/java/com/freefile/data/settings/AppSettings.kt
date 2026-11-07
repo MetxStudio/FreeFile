@@ -35,7 +35,9 @@ data class SettingsData(
     val searchDepth: Int = 0,            // 0 = 仅当前目录；-1 = 无限递归
     val searchRegex: Boolean = false,
     val searchWildcard: Boolean = false,
-    val searchExact: Boolean = false
+    val searchExact: Boolean = false,
+    // 自动更新
+    val autoCheckUpdate: Boolean = true
 )
 
 /**
@@ -53,7 +55,8 @@ object AppSettings {
         "searchDepth" to intPreferencesKey("search_depth"),
         "searchRegex" to booleanPreferencesKey("search_regex"),
         "searchWildcard" to booleanPreferencesKey("search_wildcard"),
-        "searchExact" to booleanPreferencesKey("search_exact")
+        "searchExact" to booleanPreferencesKey("search_exact"),
+        "autoCheckUpdate" to booleanPreferencesKey("auto_check_update")
     )
 
     private lateinit var appContext: Context
@@ -83,7 +86,8 @@ object AppSettings {
         searchDepth = p[KEYS["searchDepth"] as Preferences.Key<Int>] ?: 0,
         searchRegex = p[KEYS["searchRegex"] as Preferences.Key<Boolean>] ?: false,
         searchWildcard = p[KEYS["searchWildcard"] as Preferences.Key<Boolean>] ?: false,
-        searchExact = p[KEYS["searchExact"] as Preferences.Key<Boolean>] ?: false
+        searchExact = p[KEYS["searchExact"] as Preferences.Key<Boolean>] ?: false,
+        autoCheckUpdate = p[KEYS["autoCheckUpdate"] as Preferences.Key<Boolean>] ?: true
     )
 
     suspend fun setShowHidden(v: Boolean) = put("showHidden", v)
@@ -95,6 +99,7 @@ object AppSettings {
     suspend fun setSearchRegex(v: Boolean) = put("searchRegex", v)
     suspend fun setSearchWildcard(v: Boolean) = put("searchWildcard", v)
     suspend fun setSearchExact(v: Boolean) = put("searchExact", v)
+    suspend fun setAutoCheckUpdate(v: Boolean) = put("autoCheckUpdate", v)
 
     private suspend inline fun <reified T> put(key: String, value: T) {
         appContext.dataStore.edit { p ->

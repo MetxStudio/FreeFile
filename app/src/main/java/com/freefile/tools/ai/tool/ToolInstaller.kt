@@ -68,21 +68,11 @@ object ToolInstaller {
             ToolRegistry.register(QueryMediaStoreTool())
             ToolRegistry.register(DeleteEmptyDirsTool())
 
+            // ---- 真实加解密（独立 FileCrypto 引擎）----
+            ToolRegistry.register(EncryptTool())
+            ToolRegistry.register(DecryptTool())
+
             // ---- 二期占位（协议可见，当前不可用）----
-            ToolRegistry.register(
-                ToolRegistry.Unavailable(
-                    "encrypt",
-                    "加密文件（独立 FileCrypto 能力将在后续版本接入）",
-                    strParams(listOf("paths", "method", "destination"))
-                )
-            )
-            ToolRegistry.register(
-                ToolRegistry.Unavailable(
-                    "decrypt",
-                    "解密文件（需要密码）",
-                    strParams(listOf("paths", "method", "destination", "password"))
-                )
-            )
             ToolRegistry.register(
                 ToolRegistry.Unavailable(
                     "create_rule",

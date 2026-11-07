@@ -35,9 +35,11 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -211,6 +213,54 @@ fun FileListContent(
                     }
                 }
             }
+        }
+
+        // 搜索进度提示（页面下方）：普通浅搜索与深度搜索都实时显示已找到数量
+        if (state.searchQuery.isNotBlank()) {
+            SearchProgressBar(
+                found = state.searchFound,
+                searching = state.searching,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(8.dp)
+            )
+        }
+    }
+}
+
+/** 搜索进行中的底部进度条。 */
+@Composable
+private fun SearchProgressBar(found: Int, searching: Boolean, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        tonalElevation = 4.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (searching) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp
+                )
+            } else {
+                Icon(
+                    Icons.Rounded.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Spacer(Modifier.size(8.dp))
+            Text(
+                if (searching) stringResource(R.string.search_progress_found, found)
+                else stringResource(R.string.search_found, found),
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1
+            )
         }
     }
 }

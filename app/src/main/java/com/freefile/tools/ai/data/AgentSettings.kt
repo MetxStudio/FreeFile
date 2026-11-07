@@ -39,6 +39,8 @@ data class AgentSettingsData(
     val showToolDetails: Boolean = true,
     /** 使用 SSE 流式回复。 */
     val useStream: Boolean = true,
+    /** 工具调用最大轮次（AI 思考→调用工具→再思考 的循环次数上限）。 */
+    val maxToolRounds: Int = 8,
     /** 批量操作强制汇总确认阈值。 */
     val batchThreshold: Int = 10,
     /** 是否已看过能力/隐私引导。 */
@@ -70,6 +72,7 @@ object AgentSettings {
     private val KEY_CONTENT_AUTH = booleanPreferencesKey("content_authorized")
     private val KEY_SHOW_DETAILS = booleanPreferencesKey("show_tool_details")
     private val KEY_USE_STREAM = booleanPreferencesKey("use_stream")
+    private val KEY_MAX_TOOL_ROUNDS = intPreferencesKey("max_tool_rounds")
     private val KEY_BATCH_THRESHOLD = intPreferencesKey("batch_threshold")
     private val KEY_ONBOARDING = booleanPreferencesKey("onboarding_accepted")
     private val KEY_ALWAYS_ALLOWED = stringSetPreferencesKey("always_allowed_tools")
@@ -108,6 +111,7 @@ object AgentSettings {
         contentAuthorized = p[KEY_CONTENT_AUTH] ?: false,
         showToolDetails = p[KEY_SHOW_DETAILS] ?: true,
         useStream = p[KEY_USE_STREAM] ?: true,
+        maxToolRounds = (p[KEY_MAX_TOOL_ROUNDS] ?: 8).coerceAtLeast(1),
         batchThreshold = (p[KEY_BATCH_THRESHOLD] ?: 10).coerceIn(1, 100),
         onboardingAccepted = p[KEY_ONBOARDING] ?: false,
         alwaysAllowed = p[KEY_ALWAYS_ALLOWED] ?: emptySet(),
@@ -134,6 +138,7 @@ object AgentSettings {
     suspend fun setContentAuthorized(v: Boolean) = put { it[KEY_CONTENT_AUTH] = v }
     suspend fun setShowToolDetails(v: Boolean) = put { it[KEY_SHOW_DETAILS] = v }
     suspend fun setUseStream(v: Boolean) = put { it[KEY_USE_STREAM] = v }
+    suspend fun setMaxToolRounds(v: Int) = put { it[KEY_MAX_TOOL_ROUNDS] = v.coerceAtLeast(1) }
     suspend fun setBatchThreshold(v: Int) = put { it[KEY_BATCH_THRESHOLD] = v.coerceIn(1, 100) }
     suspend fun setOnboardingAccepted(v: Boolean) = put { it[KEY_ONBOARDING] = v }
 

@@ -1,0 +1,306 @@
+﻿To honour the JVM settings for this build a single-use Daemon process will be forked. See https://docs.gradle.org/8.0/userguide/gradle_daemon.html#sec:disabling_the_daemon.
+Daemon will be stopped at the end of the build 
+> Task :app:checkKotlinGradlePluginConfigurationErrors
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:generateDebugResValues UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :app:processDebugMainManifest UP-TO-DATE
+> Task :app:processDebugManifest UP-TO-DATE
+> Task :app:processDebugManifestForPackage UP-TO-DATE
+> Task :app:processDebugResources UP-TO-DATE
+> Task :app:kaptGenerateStubsDebugKotlin UP-TO-DATE
+> Task :app:kaptDebugKotlin UP-TO-DATE
+
+> Task :app:compileDebugKotlin
+.\gradlew : e: java.nio.file.AccessDeniedException: C:\Users\lionds\AppData\Local\kotlin\daemon\kotlin-daemon-client-ts
+marker5016964139991483068.tmp
+所在位置 行:15 字符: 1236
++ ... \FreeFile2; .\gradlew :app:compileDebugKotlin --no-daemon 2>&1 | Out- ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (e: java.nio.fil...39991483068.tmp:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+e: Daemon compilation failed: Could not connect to Kotlin compile daemon
+java.lang.RuntimeException: Could not connect to Kotlin compile daemon
+	at org.jetbrains.kotlin.compilerRunner.GradleKotlinCompilerWork.compileWithDaemon(GradleKotlinCompilerWork.kt:218)
+	at org.jetbrains.kotlin.compilerRunner.GradleKotlinCompilerWork.compileWithDaemonOrFallbackImpl(GradleKotlinCompilerWo
+rk.kt:175)
+	at org.jetbrains.kotlin.compilerRunner.GradleKotlinCompilerWork.run(GradleKotlinCompilerWork.kt:135)
+	at org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction.execute(GradleCo
+mpilerRunnerWithWorkers.kt:73)
+	at org.gradle.workers.internal.DefaultWorkerServer.execute(DefaultWorkerServer.java:63)
+	at org.gradle.workers.internal.NoIsolationWorkerFactory$1$1.create(NoIsolationWorkerFactory.java:66)
+	at org.gradle.workers.internal.NoIsolationWorkerFactory$1$1.create(NoIsolationWorkerFactory.java:62)
+	at org.gradle.internal.classloader.ClassLoaderUtils.executeInClassloader(ClassLoaderUtils.java:100)
+	at org.gradle.workers.internal.NoIsolationWorkerFactory$1.lambda$execute$0(NoIsolationWorkerFactory.java:62)
+	at org.gradle.workers.internal.AbstractWorker$1.call(AbstractWorker.java:44)
+	at org.gradle.workers.internal.AbstractWorker$1.call(AbstractWorker.java:41)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperati
+onRunner.java:204)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperati
+onRunner.java:199)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:157)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:53)
+	at org.gradle.internal.operations.DefaultBuildOperationExecutor.call(DefaultBuildOperationExecutor.java:73)
+	at org.gradle.workers.internal.AbstractWorker.executeWrappedInBuildOperation(AbstractWorker.java:41)
+	at org.gradle.workers.internal.NoIsolationWorkerFactory$1.execute(NoIsolationWorkerFactory.java:59)
+	at org.gradle.workers.internal.DefaultWorkerExecutor.lambda$submitWork$0(DefaultWorkerExecutor.java:169)
+	at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:264)
+	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.runExecution(DefaultConditionalExecutionQ
+ueue.java:187)
+	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.access$700(DefaultConditionalExecutionQue
+ue.java:120)
+	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner$1.run(DefaultConditionalExecutionQueue.ja
+va:162)
+	at org.gradle.internal.Factories$1.create(Factories.java:31)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.withLocks(DefaultWorkerLeaseService.java:249)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:109)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:114)
+	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.runBatch(DefaultConditionalExecutionQueue
+.java:157)
+	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.run(DefaultConditionalExecutionQueue.java
+:126)
+	at java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:539)
+	at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:264)
+	at org.gradle.internal.concurrent.ExecutorPolicy$CatchAndRecordFailures.onExecute(ExecutorPolicy.java:64)
+	at org.gradle.internal.concurrent.ManagedExecutorImpl$1.run(ManagedExecutorImpl.java:49)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635)
+	at java.base/java.lang.Thread.run(Thread.java:833)
+
+Failed to compile with Kotlin daemon: java.lang.RuntimeException: Could not connect to Kotlin compile daemon
+	at org.jetbrains.kotlin.compilerRunner.GradleKotlinCompilerWork.compileWithDaemon(GradleKotlinCompilerWork.kt:218)
+	at org.jetbrains.kotlin.compilerRunner.GradleKotlinCompilerWork.compileWithDaemonOrFallbackImpl(GradleKotlinCompilerWork.kt:175)
+	at org.jetbrains.kotlin.compilerRunner.GradleKotlinCompilerWork.run(GradleKotlinCompilerWork.kt:135)
+	at org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction.execute(GradleCompilerRunnerWithWorkers.kt:73)
+	at org.gradle.workers.internal.DefaultWorkerServer.execute(DefaultWorkerServer.java:63)
+	at org.gradle.workers.internal.NoIsolationWorkerFactory$1$1.create(NoIsolationWorkerFactory.java:66)
+	at org.gradle.workers.internal.NoIsolationWorkerFactory$1$1.create(NoIsolationWorkerFactory.java:62)
+	at org.gradle.internal.classloader.ClassLoaderUtils.executeInClassloader(ClassLoaderUtils.java:100)
+	at org.gradle.workers.internal.NoIsolationWorkerFactory$1.lambda$execute$0(NoIsolationWorkerFactory.java:62)
+	at org.gradle.workers.internal.AbstractWorker$1.call(AbstractWorker.java:44)
+	at org.gradle.workers.internal.AbstractWorker$1.call(AbstractWorker.java:41)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:204)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:199)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:157)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:53)
+	at org.gradle.internal.operations.DefaultBuildOperationExecutor.call(DefaultBuildOperationExecutor.java:73)
+	at org.gradle.workers.internal.AbstractWorker.executeWrappedInBuildOperation(AbstractWorker.java:41)
+	at org.gradle.workers.internal.NoIsolationWorkerFactory$1.execute(NoIsolationWorkerFactory.java:59)
+	at org.gradle.workers.internal.DefaultWorkerExecutor.lambda$submitWork$0(DefaultWorkerExecutor.java:169)
+	at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:264)
+	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.runExecution(DefaultConditionalExecutionQueue.java:187)
+	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.access$700(DefaultConditionalExecutionQueue.java:120)
+	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner$1.run(DefaultConditionalExecutionQueue.java:162)
+	at org.gradle.internal.Factories$1.create(Factories.java:31)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.withLocks(DefaultWorkerLeaseService.java:249)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:109)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:114)
+	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.runBatch(DefaultConditionalExecutionQueue.java:157)
+	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.run(DefaultConditionalExecutionQueue.java:126)
+	at java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:539)
+	at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:264)
+	at org.gradle.internal.concurrent.ExecutorPolicy$CatchAndRecordFailures.onExecute(ExecutorPolicy.java:64)
+	at org.gradle.internal.concurrent.ManagedExecutorImpl$1.run(ManagedExecutorImpl.java:49)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635)
+	at java.base/java.lang.Thread.run(Thread.java:833)
+Using fallback strategy: Compile without Kotlin daemon
+Try ./gradlew --stop if this issue persists.
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:7:36: error: unresolved reference: WriteEntry
+exception: import com.freefile.tools.ai.model.WriteEntry
+exception:                                    ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:60:38: error: unresolved reference: WriteEntry
+exception:         val entries = rawPaths.map { WriteEntry(it, null) }
+exception:                                      ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:63:13: error: cannot find a parameter with this 
+name: userInstruction
+exception:             userInstruction = ctx.userInstruction,
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:64:13: error: cannot find a parameter with this 
+name: entries
+exception:             entries = entries,
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:65:13: error: cannot find a parameter with this 
+name: operation
+exception:             operation = "????${if (deleteSource) "???????????" else ""}",
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:66:13: error: no value passed for parameter 'tok
+en'
+exception:             destructive = deleteSource
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:66:13: error: no value passed for parameter 'tit
+le'
+exception:             destructive = deleteSource
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:66:13: error: no value passed for parameter 'ite
+ms'
+exception:             destructive = deleteSource
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:66:13: error: no value passed for parameter 'des
+tination'
+exception:             destructive = deleteSource
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:66:13: error: no value passed for parameter 'des
+tinationEditable'
+exception:             destructive = deleteSource
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:66:13: error: no value passed for parameter 'des
+tinationLabel'
+exception:             destructive = deleteSource
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:66:13: error: no value passed for parameter 'con
+flicts'
+exception:             destructive = deleteSource
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:69:33: error: unresolved reference: requireAppro
+val
+exception:         val decision = ctx.gate.requireApproval(preview)
+exception:                                 ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:70:51: error: unresolved reference: cancelled
+exception:         if (!decision.approved) return ToolResult.cancelled("?????????")
+exception:                                                   ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:76:36: error: unresolved reference. None of the 
+following candidates is applicable because of receiver type mismatch: 
+exception: public inline fun <T : Closeable?, R> TypeVariable(T).use(block: (TypeVariable(T)) -> TypeVariable(R)): Type
+Variable(R) defined in kotlin.io
+exception:             password.toCharArray().use { pwdArr ->
+exception:                                    ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:91:47: error: type mismatch: inferred type is In
+t but String was expected
+exception:                                     current = idx + 1,
+exception:                                               ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:92:37: error: cannot find a parameter with this 
+name: total
+exception:                                     total = rawPaths.size,
+exception:                                     ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:93:37: error: cannot find a parameter with this 
+name: message
+exception:                                     message = "???? ${file.name}??$p%"
+exception:                                     ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:110:13: error: unresolved reference: Arrays
+exception:             Arrays.fill(password.toCharArray(), '\u0000')
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:124:25: error: unresolved reference: partial
+exception:         else ToolResult.partial(result, summary)
+exception:                         ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:164:38: error: unresolved reference: WriteEntry
+exception:         val entries = rawPaths.map { WriteEntry(it, null) }
+exception:                                      ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:167:13: error: cannot find a parameter with this
+ name: userInstruction
+exception:             userInstruction = ctx.userInstruction,
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:168:13: error: cannot find a parameter with this
+ name: entries
+exception:             entries = entries,
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:169:13: error: cannot find a parameter with this
+ name: operation
+exception:             operation = "????",
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:170:13: error: no value passed for parameter 'to
+ken'
+exception:             destructive = false
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:170:13: error: no value passed for parameter 'ti
+tle'
+exception:             destructive = false
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:170:13: error: no value passed for parameter 'it
+ems'
+exception:             destructive = false
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:170:13: error: no value passed for parameter 'de
+stination'
+exception:             destructive = false
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:170:13: error: no value passed for parameter 'de
+stinationEditable'
+exception:             destructive = false
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:170:13: error: no value passed for parameter 'de
+stinationLabel'
+exception:             destructive = false
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:170:13: error: no value passed for parameter 'co
+nflicts'
+exception:             destructive = false
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:173:33: error: unresolved reference: requireAppr
+oval
+exception:         val decision = ctx.gate.requireApproval(preview)
+exception:                                 ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:174:51: error: unresolved reference: cancelled
+exception:         if (!decision.approved) return ToolResult.cancelled("?????????")
+exception:                                                   ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:180:36: error: unresolved reference. None of the
+ following candidates is applicable because of receiver type mismatch: 
+exception: public inline fun <T : Closeable?, R> TypeVariable(T).use(block: (TypeVariable(T)) -> TypeVariable(R)): Type
+Variable(R) defined in kotlin.io
+exception:             password.toCharArray().use { pwdArr ->
+exception:                                    ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:193:47: error: type mismatch: inferred type is I
+nt but String was expected
+exception:                                     current = idx + 1,
+exception:                                               ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:194:37: error: cannot find a parameter with this
+ name: total
+exception:                                     total = rawPaths.size,
+exception:                                     ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:195:37: error: cannot find a parameter with this
+ name: message
+exception:                                     message = "???? ${file.name}??$p%"
+exception:                                     ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:208:13: error: unresolved reference: Arrays
+exception:             Arrays.fill(password.toCharArray(), '\u0000')
+exception:             ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:221:25: error: unresolved reference: partial
+exception:         else ToolResult.partial(result, summary)
+exception:                         ^
+exception: app\src\main\java\com\freefile\tools\ai\tool\CryptoTools.kt:225:13: error: unresolved reference: Arrays
+exception: private fun Arrays.fill(arr: CharArray, c: Char) {
+exception:             ^
+exception: app\src\main\java\com\freefile\ui\terminal\TerminalScreen.kt:409:33: error: unresolved reference: clipToPadd
+ing
+exception:                                 clipToPadding = false
+exception:                                 ^
+exception: app\src\main\java\com\freefile\ui\terminal\TerminalScreen.kt:649:41: error: unresolved reference: height
+exception:                         Spacer(Modifier.height(12.dp))
+exception:                                         ^
+
+> Task :app:compileDebugKotlin FAILED
+w: Detected multiple Kotlin daemon sessions at kotlin\sessions
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugKotlin'.
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCo
+mpilerWorkAction
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+
+* Get more help at https://help.gradle.org
+
+BUILD FAILED in 2m 9s
+17 actionable tasks: 2 executed, 15 up-to-date

@@ -4,8 +4,14 @@ import android.os.Bundle
 import android.util.Log
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.setContent
+import com.freefile.data.settings.AppSettings
 import com.freefile.ui.MainScreen
 import com.freefile.ui.theme.FreeFileTheme
+import com.freefile.update.UpdateManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * 主 Activity：使用 AppCompatActivity 以支持 per-app language（设置页切换语言即时生效）。
@@ -22,6 +28,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
         Log.d(TAG, "onCreate: setContent returned")
+
+        // 启动时静默检查更新（受用户设置控制）
+        val autoEnabled = AppSettings.state.value.autoCheckUpdate
+        if (autoEnabled) {
+            updateScope.launch {
+                UpdateManager.checkOnLaunch(autoEnabled = true)
+            }
+        }
     }
 
     override fun onRestart() {
@@ -36,5 +50,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "MainActivity"
+
+        private val updateScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

@@ -181,12 +181,15 @@ object SearchEngine {
      *   -1 → 无限递归
      *   N  → 最多 N 层
      * 上限 1000 条结果 + 200000 节点访问兜底，防止卡顿。
+     *
+     * [onProgress] 每扫描约 100 个节点回调一次（已找到数量），用于界面进度提示。
      */
     suspend fun searchLive(
         root: String,
         query: String,
         opts: SearchOptions,
-        isCancelled: () -> Boolean = { false }
+        isCancelled: () -> Boolean = { false },
+        onProgress: (found: Int, scanned: Int) -> Unit = { _, _ -> }
     ): List<VfsEntry> = withContext(Dispatchers.IO) {
         val results = ArrayList<VfsEntry>()
         val engine = EngineSelector.select(root)
@@ -194,6 +197,7 @@ object SearchEngine {
         val queue = ArrayDeque<Node>()
         queue.add(Node(root, 0))
         var visited = 0
+        var lastReported = 0
         val unlimited = opts.searchDepth < 0
         while (queue.isNotEmpty() && results.size < 1000 && !isCancelled()) {
             val node = queue.poll()
@@ -206,7 +210,12 @@ object SearchEngine {
                     queue.add(Node(c.path, node.level + 1))
                 }
             }
+            if (visited - lastReported >= 100) {
+                lastReported = visited
+                onProgress(results.size, visited)
+            }
         }
+        onProgress(results.size, visited)
         results
     }
 

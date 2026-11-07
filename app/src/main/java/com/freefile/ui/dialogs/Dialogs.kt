@@ -1,10 +1,17 @@
 package com.freefile.ui.dialogs
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,10 +37,12 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -72,6 +82,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.freefile.BuildConfig
 import com.freefile.R
 import com.freefile.operations.Conflict
 import com.freefile.tools.unzip.CompressionEngine
@@ -87,6 +98,7 @@ import com.freefile.vfs.VfsEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @Composable
 fun UserAgreementDialog(
@@ -128,6 +140,8 @@ private data class GalleryEntry(
     val asset: String
 )
 
+private const val FEEDBACK_ISSUE_URL = "https://github.com/MetxStudio/FreeFile/issues/new"
+
 private val GALLERY_ENTRIES = listOf(
     GalleryEntry(
         R.string.gallery_user_agreement,
@@ -166,10 +180,16 @@ fun GalleryDialog(
     onDismiss: () -> Unit
 ) {
     var opened by remember { mutableStateOf<GalleryEntry?>(null) }
+    var showFeedback by remember { mutableStateOf(false) }
     // 文档语言：默认跟随应用语言（English → docs-en，其余回退中文 → docs-ch），可在弹窗内切换
     val locale = LocalConfiguration.current.locales[0]
     var docLang by remember(locale) {
         mutableStateOf(if (locale.language == "en") "en" else "ch")
+    }
+
+    if (showFeedback) {
+        GalleryFeedbackDialog(onBack = { showFeedback = false })
+        return
     }
 
     val entry = opened
@@ -189,7 +209,12 @@ fun GalleryDialog(
         },
         title = { Text(stringResource(R.string.gallery_title)) },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     stringResource(R.string.gallery_sub),
                     style = MaterialTheme.typography.bodySmall,
@@ -250,6 +275,38 @@ fun GalleryDialog(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showFeedback = true }
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Feedback,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.gallery_feedback),
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Text(
+                            stringResource(R.string.gallery_feedback_sub),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         },
@@ -359,6 +416,236 @@ private fun GalleryDocDialog(entry: GalleryEntry, lang: String, onBack: () -> Un
     DisposableEffect(Unit) {
         onDispose { webRef.value?.destroy() }
     }
+}
+
+// ==================== Gallery 问题反馈 ====================
+
+private enum class FeedbackType(val titleRes: Int, val issueLabel: String) {
+    BUG(R.string.feedback_type_bug, "Bug"),
+    FEATURE(R.string.feedback_type_feature, "Feature"),
+    OTHER(R.string.feedback_type_other, "Other")
+}
+
+/** 问题反馈页：收集标题、描述与可选设备信息，跳转 GitHub Issues 提交。 */
+@Composable
+private fun GalleryFeedbackDialog(onBack: () -> Unit) {
+    var type by remember { mutableStateOf(FeedbackType.BUG) }
+    var title by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var contact by remember { mutableStateOf("") }
+    var includeDevice by remember { mutableStateOf(true) }
+    val context = LocalContext.current
+    val deviceInfo = remember { buildDeviceInfo() }
+    val canSubmit = title.isNotBlank() && description.isNotBlank()
+
+    val typeHeading = stringResource(R.string.feedback_type)
+    val descHeading = stringResource(R.string.feedback_desc_label)
+    val contactHeading = stringResource(R.string.feedback_contact_label)
+    val deviceHeading = stringResource(R.string.feedback_device_info)
+    val footer = stringResource(R.string.feedback_issue_footer)
+
+    Dialog(
+        onDismissRequest = onBack,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.primary)
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.gallery_back),
+                            tint = Color.White
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.feedback_title),
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                ) {
+                    Text(
+                        stringResource(R.string.feedback_type),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FeedbackType.entries.forEach { item ->
+                            FilterChip(
+                                selected = type == item,
+                                onClick = { type = item },
+                                label = { Text(stringResource(item.titleRes)) }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it.take(120) },
+                        label = { Text(stringResource(R.string.feedback_title_label)) },
+                        placeholder = { Text(stringResource(R.string.feedback_title_placeholder)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = description,
+                        onValueChange = { description = it.take(4000) },
+                        label = { Text(stringResource(R.string.feedback_desc_label)) },
+                        placeholder = { Text(stringResource(R.string.feedback_desc_placeholder)) },
+                        minLines = 5,
+                        maxLines = 10,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = contact,
+                        onValueChange = { contact = it.take(120) },
+                        label = { Text(stringResource(R.string.feedback_contact_label)) },
+                        placeholder = { Text(stringResource(R.string.feedback_contact_placeholder)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { includeDevice = !includeDevice },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = includeDevice,
+                            onCheckedChange = { includeDevice = it }
+                        )
+                        Text(
+                            stringResource(R.string.feedback_include_device),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    if (includeDevice) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                deviceInfo,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        stringResource(R.string.feedback_privacy),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                Surface(tonalElevation = 3.dp) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        if (!canSubmit) {
+                            Text(
+                                stringResource(R.string.feedback_required),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        Button(
+                            onClick = {
+                                val body = buildString {
+                                    appendLine("### $typeHeading")
+                                    appendLine(type.issueLabel)
+                                    appendLine()
+                                    appendLine("### $descHeading")
+                                    appendLine(description.trim())
+                                    if (contact.isNotBlank()) {
+                                        appendLine()
+                                        appendLine("### $contactHeading")
+                                        appendLine(contact.trim())
+                                    }
+                                    if (includeDevice) {
+                                        appendLine()
+                                        appendLine("### $deviceHeading")
+                                        appendLine(deviceInfo)
+                                    }
+                                    appendLine()
+                                    appendLine("---")
+                                    append(footer)
+                                }
+                                val submitted = openFeedbackIssue(
+                                    context = context,
+                                    title = "[${type.issueLabel}] ${title.trim()}",
+                                    body = body
+                                )
+                                if (submitted) onBack()
+                            },
+                            enabled = canSubmit,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(stringResource(R.string.feedback_submit))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun buildDeviceInfo(): String {
+    val manufacturer = Build.MANUFACTURER.replaceFirstChar {
+        if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
+    }
+    return buildString {
+        appendLine("- App: ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE}, code ${BuildConfig.VERSION_CODE})")
+        appendLine("- Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        appendLine("- Device: $manufacturer ${Build.MODEL}")
+        appendLine("- Locale: ${Locale.getDefault().toLanguageTag()}")
+    }.trim()
+}
+
+private fun openFeedbackIssue(context: Context, title: String, body: String): Boolean {
+    val uri = Uri.parse(FEEDBACK_ISSUE_URL).buildUpon()
+        .appendQueryParameter("title", title)
+        .appendQueryParameter("body", body)
+        .build()
+    val opened = runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+    }.isSuccess
+    if (!opened) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("FreeFile feedback", "$title\n\n$body"))
+        Toast.makeText(context, R.string.feedback_no_browser, Toast.LENGTH_LONG).show()
+    }
+    return opened
 }
 
 // ==================== 通用文本输入 ====================

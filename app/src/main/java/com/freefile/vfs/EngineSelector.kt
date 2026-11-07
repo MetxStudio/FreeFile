@@ -21,13 +21,24 @@ object EngineSelector {
     private val rootEngine by lazy { ShellEngine(SuProvider) }
     private val shizukuEngine by lazy { ShellEngine(ShizukuProvider) }
 
-    private val engineCache = HashMap<String, FileEngine>()
+    /**
+     * 缓存：目录路径 → 引擎。同一目录下的条目权限一致，按目录缓存可避免重复探测。
+     * 使用 LRU（访问顺序 LinkedHashMap）限制容量，避免长会话无界增长。
+     */
+    private val engineCache = object : LinkedHashMap<String, FileEngine>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, FileEngine>?) = size > 512
+    }
 
     private val _mode = MutableStateFlow(AccessMode.AUTO)
     val mode: StateFlow<AccessMode> = _mode.asStateFlow()
 
     fun setMode(m: AccessMode) {
         _mode.value = m
+        synchronized(engineCache) { engineCache.clear() }
+    }
+
+    /** Root/Shizuku 可用性变化时调用，清空缓存避免固化旧决策。 */
+    fun invalidateCache() {
         synchronized(engineCache) { engineCache.clear() }
     }
 
@@ -42,6 +53,12 @@ object EngineSelector {
     fun rootAvailable(): Boolean = rootEngine.isAvailable()
     fun shizukuAvailable(): Boolean = shizukuEngine.isAvailable()
 
+    /** 缓存键：取路径所属目录。根路径与无分隔路径统一归为 "/"。 */
+    private fun cacheKey(path: String): String {
+        val idx = path.lastIndexOf('/')
+        return if (idx <= 0) "/" else path.substring(0, idx)
+    }
+
     /** 为路径选择引擎。 */
     fun select(path: String): FileEngine {
         // 网络位置（Sprint 5）→ RemoteEngine 专门处理
@@ -50,8 +67,9 @@ object EngineSelector {
         }
         // 压缩包虚拟路径（含 '#'）→ ArchiveEngine 专门处理
         if (ArchiveEngine.isArchivePath(path)) return ArchiveEngine
+        val key = cacheKey(path)
         synchronized(engineCache) {
-            engineCache[path]?.let { return it }
+            engineCache[key]?.let { return it }
         }
         val engine = when (_mode.value) {
             AccessMode.LOCAL_ONLY -> LocalEngine
@@ -62,9 +80,7 @@ object EngineSelector {
                 else pickPrivileged(rootFirst = true) ?: LocalEngine
             }
         }
-        // 缓存按目录前缀（第一级）记忆，减少探测
-        val cacheKey = path.substringBefore('/', path).ifEmpty { "/" }
-        synchronized(engineCache) { engineCache[cacheKey] = engine }
+        synchronized(engineCache) { engineCache[key] = engine }
         return engine
     }
 

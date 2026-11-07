@@ -118,6 +118,7 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
     fun setContentAuthorized(v: Boolean) = viewModelScope.launch { AgentSettings.setContentAuthorized(v) }
     fun setShowDetails(v: Boolean) = viewModelScope.launch { AgentSettings.setShowToolDetails(v) }
     fun setUseStream(v: Boolean) = viewModelScope.launch { AgentSettings.setUseStream(v) }
+    fun setMaxToolRounds(v: Int) = viewModelScope.launch { AgentSettings.setMaxToolRounds(v) }
     fun setBatchThreshold(v: Int) = viewModelScope.launch { AgentSettings.setBatchThreshold(v) }
     fun setHttpLogEnabled(v: Boolean) = viewModelScope.launch { AgentSettings.setHttpLogEnabled(v) }
     fun setShowThinking(v: Boolean) = viewModelScope.launch { AgentSettings.setShowThinking(v) }

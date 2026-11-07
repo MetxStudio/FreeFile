@@ -1,12 +1,15 @@
 package com.freefile.tools.ai.tool
 
 import android.content.Intent
+import com.freefile.R
 import com.freefile.data.settings.AppSettings
+import com.freefile.search.IndexState
 import com.freefile.search.SearchEngine
 import com.freefile.search.SearchOptions
 import com.freefile.search.SizeOp
 import com.freefile.tools.ai.model.ErrorCode
 import com.freefile.tools.ai.model.ToolPermission
+import com.freefile.tools.ai.model.ToolProgress
 import com.freefile.tools.ai.model.ToolResult
 import com.freefile.operations.FileOperations
 import com.freefile.ui.OpenWithActivity
@@ -55,7 +58,6 @@ class SearchFilesTool : AgentTool {
                 .put("scope", JSONObject().put("type", "string").put("description", "搜索根目录绝对路径，默认主存储；传 trash 搜索回收站"))
                 .put("content", JSONObject().put("type", "string").put("description", "文本文件内容关键词（需用户已授权发送文件内容）"))
                 .put("depth", JSONObject().put("type", "integer").put("description", "递归深度：0 仅当前目录，-1 无限（默认），N 最多 N 层"))
-                .put("use_index", JSONObject().put("type", "boolean").put("description", "是否优先使用全文索引缓存（秒出，可能不是最新）"))
         )
 
     override suspend fun dispatch(args: JSONObject, ctx: ToolContext): ToolResult =
@@ -89,17 +91,42 @@ class SearchFilesTool : AgentTool {
                 timeFrom = args.long("time_from"),
                 timeTo = args.long("time_to"),
                 contentPattern = args.str("content"),
-                useIndex = args.bool("use_index")
+                // 是否使用索引完全跟随文件管理器设置页的「搜索索引缓存」开关，
+                // 不再由 AI 通过参数自行决定；内容搜索无法走索引时回退实时扫描。
+                useIndex = AppSettings.state.value.indexEnabled &&
+                    SearchEngine.indexState.value is IndexState.Ready &&
+                    args.str("content").isEmpty()
             )
             val query = args.str("query")
             val exts = args.strList("ext").map { it.trimStart('.').lowercase() }.toSet()
             val onlyDir = if (args.has("is_dir") && !args.isNull("is_dir")) args.bool("is_dir") else null
 
             val entries = try {
-                if (opts.useIndex && AppSettings.state.value.indexEnabled && opts.contentPattern.isEmpty()) {
-                    SearchEngine.searchIndexed(ctx.appContext, query, opts)
+                if (opts.useIndex) {
+                    SearchEngine.searchIndexed(ctx.appContext, query, opts).also { found ->
+                        ctx.onProgress(
+                            ToolProgress(
+                                toolName = name,
+                                filesDone = found.size,
+                                current = ctx.appContext.getString(R.string.ai_search_found, found.size)
+                            )
+                        )
+                    }
                 } else {
-                    SearchEngine.searchLive(check.normalized, query, opts)
+                    SearchEngine.searchLive(
+                        root = check.normalized,
+                        query = query,
+                        opts = opts,
+                        onProgress = { found, _ ->
+                            ctx.onProgress(
+                                ToolProgress(
+                                    toolName = name,
+                                    filesDone = found,
+                                    current = ctx.appContext.getString(R.string.ai_search_found, found)
+                                )
+                            )
+                        }
+                    )
                 }
             } catch (t: Throwable) {
                 return@withContext ToolResult.error(ErrorCode.IO_ERROR, "搜索失败：${t.message}")

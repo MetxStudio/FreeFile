@@ -334,7 +334,9 @@ fun ProgressStrip(progress: ToolProgress?) {
                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "${progress.toolName} · ${progress.filesDone}/${progress.totalFiles.coerceAtLeast(progress.filesDone)}",
+                    if (progress.totalFiles > 0)
+                        "${progress.toolName} · ${progress.filesDone}/${progress.totalFiles}"
+                    else progress.toolName,
                     style = MaterialTheme.typography.labelLarge
                 )
             }

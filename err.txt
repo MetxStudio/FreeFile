@@ -1,0 +1,65 @@
+e: file:///D:/1AndroidProject_D/FreeFile2/app/src/main/java/com/freefile/tools/ai/llm/HttpLog.kt:88:32 Unresolved reference: launch
+e: file:///D:/1AndroidProject_D/FreeFile2/app/src/main/java/com/freefile/tools/ai/llm/LlmClient.kt:202:36 Unresolved reference: thinkHoldback
+e: file:///D:/1AndroidProject_D/FreeFile2/app/src/main/java/com/freefile/tools/ai/llm/LlmClient.kt:203:66 Overload resolution ambiguity: 
+public final operator fun minus(other: Byte): Int defined in kotlin.Int
+public final operator fun minus(other: Double): Double defined in kotlin.Int
+public final operator fun minus(other: Float): Float defined in kotlin.Int
+public final operator fun minus(other: Int): Int defined in kotlin.Int
+public final operator fun minus(other: Long): Long defined in kotlin.Int
+public final operator fun minus(other: Short): Int defined in kotlin.Int
+e: file:///D:/1AndroidProject_D/FreeFile2/app/src/main/java/com/freefile/tools/ai/llm/LlmClient.kt:205:79 Overload resolution ambiguity: 
+public final operator fun minus(other: Byte): Int defined in kotlin.Int
+public final operator fun minus(other: Double): Double defined in kotlin.Int
+public final operator fun minus(other: Float): Float defined in kotlin.Int
+public final operator fun minus(other: Int): Int defined in kotlin.Int
+public final operator fun minus(other: Long): Long defined in kotlin.Int
+public final operator fun minus(other: Short): Int defined in kotlin.Int
+e: file:///D:/1AndroidProject_D/FreeFile2/app/src/main/java/com/freefile/tools/ai/llm/LlmClient.kt:215:36 Unresolved reference: thinkHoldback
+e: file:///D:/1AndroidProject_D/FreeFile2/app/src/main/java/com/freefile/tools/ai/llm/LlmClient.kt:216:66 Overload resolution ambiguity: 
+public final operator fun minus(other: Byte): Int defined in kotlin.Int
+public final operator fun minus(other: Double): Double defined in kotlin.Int
+public final operator fun minus(other: Float): Float defined in kotlin.Int
+public final operator fun minus(other: Int): Int defined in kotlin.Int
+public final operator fun minus(other: Long): Long defined in kotlin.Int
+public final operator fun minus(other: Short): Int defined in kotlin.Int
+e: file:///D:/1AndroidProject_D/FreeFile2/app/src/main/java/com/freefile/tools/ai/llm/LlmClient.kt:218:79 Overload resolution ambiguity: 
+public final operator fun minus(other: Byte): Int defined in kotlin.Int
+public final operator fun minus(other: Double): Double defined in kotlin.Int
+public final operator fun minus(other: Float): Float defined in kotlin.Int
+public final operator fun minus(other: Int): Int defined in kotlin.Int
+public final operator fun minus(other: Long): Long defined in kotlin.Int
+public final operator fun minus(other: Short): Int defined in kotlin.Int
+e: file:///D:/1AndroidProject_D/FreeFile2/app/src/main/java/com/freefile/tools/ai/tool/SimpleTools.kt:122:14 None of the following functions can be called with the arguments supplied: 
+public inline fun CharSequence.replace(regex: Regex, noinline transform: (MatchResult) -> CharSequence): String defined in kotlin.text
+public inline fun CharSequence.replace(regex: Regex, replacement: String): String defined in kotlin.text
+public fun String.replace(oldChar: Char, newChar: Char, ignoreCase: Boolean = ...): String defined in kotlin.text
+public fun String.replace(oldValue: String, newValue: String, ignoreCase: Boolean = ...): String defined in kotlin.text
+e: file:///D:/1AndroidProject_D/FreeFile2/app/src/main/java/com/freefile/tools/ai/tool/SimpleTools.kt:141:25 Unresolved reference: str
+e: file:///D:/1AndroidProject_D/FreeFile2/app/src/main/java/com/freefile/tools/ai/tool/SimpleTools.kt:150:40 Overload resolution ambiguity: 
+public open fun put(p0: String!, p1: Any!): JSONObject! defined in org.json.JSONObject
+public open fun put(p0: String!, p1: Boolean): JSONObject! defined in org.json.JSONObject
+public open fun put(p0: String!, p1: Double): JSONObject! defined in org.json.JSONObject
+public open fun put(p0: String!, p1: Int): JSONObject! defined in org.json.JSONObject
+public open fun put(p0: String!, p1: Long): JSONObject! defined in org.json.JSONObject
+e: file:///D:/1AndroidProject_D/FreeFile2/app/src/main/java/com/freefile/tools/ai/tool/SimpleTools.kt:180:5 A 'return' expression required in a function with a block body ('{...}')
+e: file:///D:/1AndroidProject_D/FreeFile2/app/src/main/java/com/freefile/tools/ai/tool/SimpleTools.kt:199:24 Unresolved reference: str
+e: file:///D:/1AndroidProject_D/FreeFile2/app/src/main/java/com/freefile/tools/ai/ui/AgentViewModel.kt:155:34 Unresolved reference: AgentOpLogEntity
+
+> Task :app:compileDebugKotlin FAILED
+w: Detected multiple Kotlin daemon sessions at kotlin\sessions
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugKotlin'.
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+
+* Get more help at https://help.gradle.org
+
+BUILD FAILED in 1m 10s

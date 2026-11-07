@@ -6,7 +6,15 @@ import android.view.MotionEvent
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +24,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -36,11 +46,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.DrawerState
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -126,9 +131,8 @@ fun TerminalScreen(
     var terminalViewRef by remember { mutableStateOf<TerminalView?>(null) }
     // 页面销毁标记：避免 DisposableEffect 清理时 onSessionFinished 回调再次操作 tabs
     var disposing by remember { mutableStateOf(false) }
-    // 侧拉栏（标签列表）状态
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val drawerScope = rememberCoroutineScope()
+    // 侧拉栏（标签列表）状态：仅通过按钮控制，不响应边缘滑动
+    var showDrawer by remember { mutableStateOf(false) }
     // 重命名目标标签
     var renameTarget by remember { mutableStateOf<TerminalTab?>(null) }
     var renameInput by remember { mutableStateOf("") }
@@ -239,14 +243,18 @@ fun TerminalScreen(
         }
     }
 
-    // 返回手势拦截：双击退出，防止误触边缘直接退出
+    // 返回手势拦截：侧拉栏打开时优先关闭侧拉栏；否则双击退出，防止误触边缘直接退出
     BackHandler(enabled = true) {
-        val now = System.currentTimeMillis()
-        if (now - lastBackTime < 2000L) {
-            onBack()
+        if (showDrawer) {
+            showDrawer = false
         } else {
-            lastBackTime = now
-            Toast.makeText(context, toastPressAgain, Toast.LENGTH_SHORT).show()
+            val now = System.currentTimeMillis()
+            if (now - lastBackTime < 2000L) {
+                onBack()
+            } else {
+                lastBackTime = now
+                Toast.makeText(context, toastPressAgain, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -305,80 +313,7 @@ fun TerminalScreen(
         }
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            Surface(color = Color(0xFF1A1A1A), modifier = Modifier.fillMaxHeight()) {
-                Column(modifier = Modifier.fillMaxSize().padding(vertical = 8.dp)) {
-                    Text(
-                        stringResource(R.string.terminal_tabs),
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
-                    tabs.forEach { tab ->
-                        val isActive = tab.id == activeId
-                        NavigationDrawerItem(
-                            label = {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        tab.title,
-                                        color = if (isActive) Color.White else Color(0xFFB0B0B0)
-                                    )
-                                    Row {
-                                        IconButton(onClick = {
-                                            renameTarget = tab
-                                            renameInput = tab.title
-                                        }) {
-                                            Icon(
-                                                Icons.Rounded.Edit,
-                                                contentDescription = stringResource(R.string.rename),
-                                                tint = Color(0xFFB0B0B0)
-                                            )
-                                        }
-                                        IconButton(onClick = { closeTab(tab.id) }) {
-                                            Icon(
-                                                Icons.Rounded.Delete,
-                                                contentDescription = stringResource(R.string.terminal_close_tab),
-                                                tint = Color(0xFFB0B0B0)
-                                            )
-                                        }
-                                    }
-                                }
-                            },
-                            selected = isActive,
-                            onClick = {
-                                if (activeId != tab.id) {
-                                    activeId = tab.id
-                                    textTick++
-                                }
-                                drawerScope.launch { drawerState.close() }
-                            }
-                        )
-                    }
-                    // 新建标签按钮
-                    NavigationDrawerItem(
-                        label = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, tint = Color(0xFF3B6EA5))
-                                Spacer(Modifier.width(8.dp))
-                                Text(stringResource(R.string.terminal_new_tab), color = Color(0xFF3B6EA5))
-                            }
-                        },
-                        selected = false,
-                        onClick = {
-                            showNewTabDialog = true
-                            drawerScope.launch { drawerState.close() }
-                        }
-                    )
-                }
-            }
-        }
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = Color.Black,
             topBar = {
@@ -395,7 +330,7 @@ fun TerminalScreen(
                             )
                         },
                         navigationIcon = {
-                            IconButton(onClick = { drawerScope.launch { drawerState.open() } }) {
+                            IconButton(onClick = { showDrawer = true }) {
                                 Icon(Icons.Rounded.Menu, contentDescription = stringResource(R.string.terminal_tabs), tint = Color.White)
                             }
                         },
@@ -465,10 +400,13 @@ fun TerminalScreen(
                         factory = { ctx ->
                             val view = TerminalView(ctx, null).apply {
                                 ensureTerminalViewClient(this)
-                                setTextSize(DEFAULT_FONT_SIZE)
+                                setTextSize(terminalTextSizePx(ctx))
                                 setTypeface(Typeface.MONOSPACE)
                                 isFocusable = true
                                 isFocusableInTouchMode = true
+                                setVerticalScrollBarEnabled(true)
+                                setHorizontalScrollBarEnabled(false)
+                                scrollBarStyle = android.view.View.SCROLLBARS_INSIDE_OVERLAY
                                 setOnTouchListener { v, ev ->
                                     if (ev.action == MotionEvent.ACTION_UP) {
                                         v.performClick()
@@ -534,9 +472,186 @@ fun TerminalScreen(
                 }
             }
         }
-    }
 
-    // 重命名对话框
+        // 侧拉栏覆盖层（仅通过左上角按钮打开，不响应边缘滑动手势）
+        AnimatedVisibility(
+            visible = showDrawer,
+            enter = fadeIn(animationSpec = tween(200)) +
+                slideInHorizontally(initialOffsetX = { -it / 2 }, animationSpec = tween(250)),
+            exit = fadeOut(animationSpec = tween(200)) +
+                slideOutHorizontally(targetOffsetX = { -it / 2 }, animationSpec = tween(200)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // 遮罩层：点击关闭抽屉
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.5f))
+                        .clickable { showDrawer = false }
+                )
+                // 抽屉内容
+                Surface(
+                    color = Color(0xFF151515),
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(0.82f),
+                    shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(vertical = 12.dp)
+                    ) {
+                        // 头部
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                stringResource(R.string.terminal_tabs),
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = tabs.size.toString(),
+                                color = Color(0xFF666666),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+
+                        // 标签列表
+                        tabs.forEach { tab ->
+                            val isActive = tab.id == activeId
+                            Surface(
+                                color = if (isActive) Color(0xFF2563EB).copy(alpha = 0.15f)
+                                else Color.Transparent,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp)
+                                    .clickable {
+                                        if (activeId != tab.id) {
+                                            activeId = tab.id
+                                            textTick++
+                                        }
+                                        showDrawer = false
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        // 模式图标
+                                        val modeIcon = when (tab.mode) {
+                                            TerminalManager.Mode.ROOT -> "\uD83D\uDD13"
+                                            TerminalManager.Mode.TERMUX -> "\uD83C\uDF89"
+                                            TerminalManager.Mode.CUSTOM -> "\uD83D\uDCE6"
+                                            TerminalManager.Mode.NORMAL -> "$"
+                                        }
+                                        Text(
+                                            text = modeIcon,
+                                            color = if (isActive) Color(0xFF60A5FA) else Color(0xFF555555),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            tab.title,
+                                            color = if (isActive) Color.White else Color(0xFFB0B0B0),
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        if (isActive) {
+                                            Spacer(Modifier.width(6.dp))
+                                            Surface(
+                                                color = Color(0xFF2563EB),
+                                                shape = CircleShape,
+                                                modifier = Modifier.size(8.dp)
+                                            ) {}
+                                        }
+                                    }
+                                    Row {
+                                        IconButton(
+                                            onClick = {
+                                                renameTarget = tab
+                                                renameInput = tab.title
+                                            },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Edit,
+                                                contentDescription = stringResource(R.string.rename),
+                                                tint = Color(0xFF888888),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { closeTab(tab.id) },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = stringResource(R.string.terminal_close_tab),
+                                                tint = Color(0xFF888888),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.weight(1f))
+
+                        // 新建标签按钮
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .clickable {
+                                    showNewTabDialog = true
+                                    showDrawer = false
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = Color(0xFF2563EB).copy(alpha = 0.2f),
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    tint = Color(0xFF60A5FA),
+                                    modifier = Modifier
+                                        .padding(6.dp)
+                                        .size(20.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                stringResource(R.string.terminal_new_tab),
+                                color = Color(0xFF60A5FA),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+                    }
+                }
+            }
+        }
+    }
     if (renameTarget != null) {
         AlertDialog(
             onDismissRequest = { renameTarget = null },
@@ -979,10 +1094,19 @@ private fun TerminalKey(
 private const val TAG = "TerminalScreen"
 
 /**
- * Termux 终端字体大小（px）。
- * 原默认 12 px 在现代高 DPI 手机下几乎看不清；调为 36 px。
+ * Termux 终端字体大小。
+ *
+ * [TerminalView.setTextSize] 接收的是**像素值**，而不是 sp/dp。
+ * 原先直接传 18（px）在高 DPI 手机上只有约 6dp，几乎看不清；
+ * 传 36（px）又会因列数过少导致长命令折行错乱。
+ * 这里按用户系统字体缩放（sp）换算成像素，默认 14sp，兼顾可读性与列数。
  */
-private const val DEFAULT_FONT_SIZE = 36
+private const val DEFAULT_TEXT_SIZE_SP = 14f
+
+private fun terminalTextSizePx(context: android.content.Context): Int =
+    (context.resources.displayMetrics.scaledDensity * DEFAULT_TEXT_SIZE_SP)
+        .toInt()
+        .coerceAtLeast(1)
 
 /**
  * 为 TerminalViewClient 的 Dynamic Proxy 提供「符合返回类型」的默认值，
@@ -1027,9 +1151,13 @@ private fun createEmptyClientProxy(clientClass: Class<*>, view: TerminalView): A
                 imm?.showSoftInput(view, InputMethodManager.SHOW_FORCED)
                 null
             }
-            "shouldBackButtonBeVisible" -> java.lang.Boolean.TRUE
-            "onScale" -> java.lang.Boolean.TRUE
-            "shouldEnforceCharSize" -> java.lang.Boolean.FALSE
+            // 双指缩放回调：接口返回类型是 float。
+            // 历史实现错误地返回 Boolean.TRUE，双指滑动时动态代理抛出
+            // “Boolean cannot be cast to Float” 导致终端闪退。
+            // 返回 1.0f 表示缩放比例为 1（即不缩放），既避免崩溃也避免误触改变字号。
+            "onScale" -> 1.0f
+            "shouldBackButtonBeMappedToEscape" -> java.lang.Boolean.FALSE
+            "shouldEnforceCharBasedInput" -> java.lang.Boolean.FALSE
             "shouldUseCtrlSpaceWorkaround" -> java.lang.Boolean.FALSE
             else -> defaultForReturnType(method.returnType)
         }
@@ -1090,7 +1218,7 @@ private fun ensureRendererCreated(view: TerminalView, clientClass: Class<*>) {
         if (rendererField.get(view) != null) return  // 已创建
 
         // 尝试通过 setTextSize 触发创建（部分版本 setTextSize 内部会 new renderer）
-        runCatching { view.setTextSize(DEFAULT_FONT_SIZE) }
+        runCatching { view.setTextSize(terminalTextSizePx(view.context)) }
         if (rendererField.get(view) != null) return
 
         // 反射构造 TerminalRenderer：构造签名 (int textSize, TextStyle[] colorScheme, int[] defaultColors)
@@ -1105,7 +1233,7 @@ private fun ensureRendererCreated(view: TerminalView, clientClass: Class<*>) {
             colorScheme.javaClass,
             defaultColors.javaClass
         )
-        val renderer = ctor.newInstance(DEFAULT_FONT_SIZE, colorScheme, defaultColors)
+        val renderer = ctor.newInstance(terminalTextSizePx(view.context), colorScheme, defaultColors)
         rendererField.set(view, renderer)
         Log.i(TAG, "mRenderer created via reflection fallback")
     } catch (t: Throwable) {
