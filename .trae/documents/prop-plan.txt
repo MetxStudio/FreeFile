@@ -1,0 +1,93 @@
+文件系统基础属性（文件与文件夹通用）
+这是任何属性查看器的基础层，主要来自 java.io.File、java.nio.file.Files.readAttributes(BasicFileAttributes) 或 stat/lstat 系统调用。
+
+条目	说明	备注
+名称	完整路径与显示名称（getDisplayName）	SAF 场景下显示名称可能与物理文件名不同
+类型	常规文件 / 目录 / 符号链接 / 块设备 / 字符设备 / FIFO / Socket	BasicFileAttributes 可区分
+大小	字节数；目录通常显示子项数而非字节	File.length() 对目录行为未定义，应以目录条目计数代替
+存在性 / 可读 / 可写 / 可执行	exists()、canRead()、canWrite()、canExecute()	canExecute 在 Java File 中不直接提供，需通过 NIO 或 Os.access
+最后修改时间	lastModifiedTime()	注意与“最后访问时间”“创建时间”区分
+最后访问时间	lastAccessTime()	部分文件系统可能不精确支持
+创建时间	creationTime()	Android 上并非所有文件系统都可靠返回
+符号链接目标	若为符号链接，读取其指向路径	需 NOFOLLOW_LINKS 选项读取链接本身属性，而非目标属性
+inode 号	st_ino	底层 StructStat 提供
+设备 ID	st_dev	标识文件所在设备
+硬链接数	st_nlink	对理解文件被引用情况有用
+文件夹特有：应额外展示 直接子项数量，以及是否为空；若系统需要，可提供“递归统计子项数/总大小”的扩展项（但应异步计算，避免阻塞）。
+
+POSIX 与安全属性（Android 上尤其重要）
+Android 基于 Linux，POSIX 属性是权限和安全模型的核心。通过 java.nio.file.attribute.PosixFileAttributes、StructStat 或 Os.lstat 可获得。
+
+条目	说明	可访问性
+所有者（Owner）	用户 ID 与用户名	PosixFileAttributes.owner() / st_uid
+所属组（Group）	组 ID 与组名	PosixFileAttributes.group() / st_gid
+POSIX 权限位	rwx 三元组，通常以 0755、0644 等形式展示	PosixFileAttributes.permissions() / st_mode
+文件类型位	st_mode 高位的类型编码（普通、目录、链接等）	与权限位合并解读
+SELinux 安全上下文	u:object_r:xxx:s0 形式的标签，存储在 security.selinux xattr 中	普通应用通常无法读取；需 root 或系统权限，或通过 getfattr/lgetxattr 在具备权限的环境下获取
+能力（Capabilities）	文件 capability 位（较少见）	需底层读取 xattr
+重要提示：对普通第三方应用，st_uid/st_gid 和完整 POSIX 权限在共享存储（/sdcard）上往往不可见或被映射为固定值，因为 FUSE/sdcardfs 会做权限虚拟化。真实 POSIX 属性只有在应用私有目录、系统分区或具备 android.permission.READ_EXTERNAL_STORAGE 之外的特权路径上才相对完整。
+
+Android 框架特有的标记属性
+除了 POSIX 权限，Android 文件还携带一组“标记型”属性，来源因访问方式而异。
+
+（1）DOS 风格属性（DosFileAttributes）
+
+条目	说明
+隐藏（Hidden）	文件是否被标记为隐藏；对用户可见性有直接影响
+只读（Read-only）	是否禁止写入/删除
+归档（Archive）	归档位，常用于备份/同步工具
+系统（System）	系统文件标记
+这些属性在 外部存储（FAT/exFAT 或经 FUSE 映射） 上可能有意义，在 ext4 内部存储上不一定全部有效。
+
+（2）SAF / DocumentsContract 文档标记
+
+条目	说明
+MIME 类型	COLUMN_MIME_TYPE
+显示名称 / 摘要	COLUMN_DISPLAY_NAME、COLUMN_SUMMARY
+文档 ID	COLUMN_DOCUMENT_ID
+大小 / 最后修改时间	COLUMN_SIZE、COLUMN_LAST_MODIFIED
+标志位（Flags）	是否支持重命名、删除、复制、移动、创建、缩略图、搜索、元数据等
+同步状态标志	COLUMN_CONTENT_SYNC_STATE_FLAGS，表示文档内容的同步状态
+收藏 / 离线可用	云盘类 DocumentsProvider 可能提供“已加星标”“离线缓存”等标记，但并非所有 provider 都支持，需以实际查询列为准
+内容与媒体元数据（按文件类型触发）
+当文件类型被识别为媒体或特定格式时，属性查看器应能展示文件内部元数据，而不仅是文件系统属性。
+
+（1）图片 / 视频 / 音频（MediaStore / ExifInterface / MediaMetadataRetriever）
+
+类别	典型条目
+通用媒体列	标题、艺术家、专辑、专辑艺术家、作曲家、流派、年份、时长、轨道号
+视频特有	分辨率（“XxY”）、时长（ms）
+图片特有	宽度、高度、拍摄时间、方向、GPS 信息（经 ExifInterface）
+音频特有	比特率、采样率、声道数
+MediaStore 的列本质上是媒体库索引，不一定实时反映文件内容；对非媒体文件或未入库文件，MediaStore 查询会为空。更可靠的内容元数据应通过 ExifInterface、MediaMetadataRetriever 或格式专属解析库直接读取。
+
+（2）APK 文件
+
+条目	说明
+包名	packageName
+版本名 / 版本号	versionName / versionCode
+目标 SDK / 最低 SDK	targetSdkVersion / minSdkVersion
+支持的 ABI / 语言 / 密度	从 APK 内容解析
+权限列表	uses-permission 声明
+签名信息	签名方案、证书主题、有效期等
+安装 UID / 安装来源	若已安装，可结合 PackageManager 补充
+（3）文档类（PDF、Office 等）：页数、作者、创建/修改时间、加密状态等。这些不是 Android 框架统一提供的属性，需要按格式集成解析器，属于“按需扩展”而非核心必备项。
+
+存储卷与文件系统级属性
+文件和文件夹的属性不应脱离其所在存储卷的上下文。
+
+条目	说明	来源
+存储卷 UUID	文件所在卷的唯一标识	StorageManager.getUuidForPath()
+卷的挂载状态	mounted / unmounted / ejecting / removed 等	StorageVolume.getState()
+卷类型	内部 / 外部 / 可移除 / 模拟	StorageVolume
+文件系统类型	ext4 / f2fs / FAT32 / exFAT / FUSE 等	可通过 FileStore.type() 或挂载信息获取
+卷总容量 / 可用容量	字节级存储统计	StorageStatsManager.getTotalBytes() / getFreeBytes()；通常需要 PACKAGE_USAGE_STATS 或系统权限
+应用/用户占用	按包名或用户统计的存储使用	StorageStatsManager.queryStatsForPackage() 等，权限要求较高
+磁盘配额	是否启用配额及限额	Android 8.0+ 在 ext4 上支持配额，但普通应用难以直接读取
+对普通第三方应用，卷级统计和配额通常不可用或严重受限；一个“完善”的系统应在权限不足时优雅降级，而不是让相关条目一直显示“不可用”而不加说明。
+
+用户空间扩展属性与 xattr
+条目	说明
+SELinux xattr	security.selinux，前文已述
+其他 xattr 命名空间	user.*、trusted.*、system.* 等；Android 应用通常只能读有限的命名空间，甚至完全不可读
+文件标签/评级	若系统集成了用户自定义标签、颜色标记、评分等，可存储在本地数据库，而非 xattr

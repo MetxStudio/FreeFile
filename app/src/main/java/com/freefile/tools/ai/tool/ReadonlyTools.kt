@@ -103,7 +103,7 @@ class SearchFilesTool : AgentTool {
 
             val entries = try {
                 if (opts.useIndex) {
-                    SearchEngine.searchIndexed(ctx.appContext, query, opts).also { found ->
+                    SearchEngine.searchIndexed(ctx.appContext, query, opts, check.normalized).also { found ->
                         ctx.onProgress(
                             ToolProgress(
                                 toolName = name,

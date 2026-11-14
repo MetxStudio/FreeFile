@@ -67,10 +67,18 @@ fun FilePane(
             // ---------- 文件列表 ----------
             FileListContent(
                 state = ui,
+                listState = vm.listState,
+                gridState = vm.gridState,
                 onOpen = { entry ->
                     when {
                         // 多选模式：单击切换选中
                         ui.selection.isNotEmpty() -> vm.toggleSelect(entry.path)
+                        // 搜索结果：短按 = 跳转到条目对应的目录
+                        // （目录 → 进入该目录；文件 → 进入其所在目录）
+                        ui.searchMode -> vm.open(
+                            if (entry.isDirectory) entry.path
+                            else entry.path.trimEnd('/').substringBeforeLast('/').ifEmpty { "/" }
+                        )
                         entry.isDirectory -> vm.open(entry.path)
                         // 压缩文件 → 进入压缩包浏览（Sprint 3）
                         ArchiveEngine.isArchiveFile(entry.name) ->

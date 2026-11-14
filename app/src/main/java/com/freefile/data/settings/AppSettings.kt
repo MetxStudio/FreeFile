@@ -26,8 +26,12 @@ data class SettingsData(
     // 通用
     val showHidden: Boolean = false,
     val computeSizes: Boolean = false,   // 需求 8：文件大小按需计算，默认关
+    val thumbnails: Boolean = false,     // 预览缩略图：图片/视频用缩略图替代图标，默认关
     // 视图模式（需求 3：列表/网格/大图标，跨窗格持久化）
     val viewMode: String = "LIST",
+    // 主题外观
+    val themeColor: String = "purple",   // 主题色预设 id，"dynamic" 表示跟随系统取色
+    val darkMode: String = "system",     // system / light / dark
     // 索引缓存（需求 5）
     val indexEnabled: Boolean = false,
     val userAgreementAccepted: Boolean = false,
@@ -49,7 +53,10 @@ object AppSettings {
     private val KEYS = mapOf(
         "showHidden" to booleanPreferencesKey("show_hidden"),
         "computeSizes" to booleanPreferencesKey("compute_sizes"),
+        "thumbnails" to booleanPreferencesKey("thumbnails"),
         "viewMode" to stringPreferencesKey("view_mode"),
+        "themeColor" to stringPreferencesKey("theme_color"),
+        "darkMode" to stringPreferencesKey("dark_mode"),
         "indexEnabled" to booleanPreferencesKey("index_enabled"),
         "userAgreementAccepted" to booleanPreferencesKey("user_agreement_accepted"),
         "searchDepth" to intPreferencesKey("search_depth"),
@@ -80,7 +87,10 @@ object AppSettings {
     private fun readSnapshot(p: Preferences): SettingsData = SettingsData(
         showHidden = p[KEYS["showHidden"] as Preferences.Key<Boolean>] ?: false,
         computeSizes = p[KEYS["computeSizes"] as Preferences.Key<Boolean>] ?: false,
+        thumbnails = p[KEYS["thumbnails"] as Preferences.Key<Boolean>] ?: false,
         viewMode = p[KEYS["viewMode"] as Preferences.Key<String>] ?: "LIST",
+        themeColor = p[KEYS["themeColor"] as Preferences.Key<String>] ?: "purple",
+        darkMode = p[KEYS["darkMode"] as Preferences.Key<String>] ?: "system",
         indexEnabled = p[KEYS["indexEnabled"] as Preferences.Key<Boolean>] ?: false,
         userAgreementAccepted = p[KEYS["userAgreementAccepted"] as Preferences.Key<Boolean>] ?: false,
         searchDepth = p[KEYS["searchDepth"] as Preferences.Key<Int>] ?: 0,
@@ -92,7 +102,10 @@ object AppSettings {
 
     suspend fun setShowHidden(v: Boolean) = put("showHidden", v)
     suspend fun setComputeSizes(v: Boolean) = put("computeSizes", v)
+    suspend fun setThumbnails(v: Boolean) = put("thumbnails", v)
     suspend fun setViewMode(v: String) = put("viewMode", v)
+    suspend fun setThemeColor(v: String) = put("themeColor", v)
+    suspend fun setDarkMode(v: String) = put("darkMode", v)
     suspend fun setIndexEnabled(v: Boolean) = put("indexEnabled", v)
     suspend fun setUserAgreementAccepted(v: Boolean) = put("userAgreementAccepted", v)
     suspend fun setSearchDepth(v: Int) = put("searchDepth", v)

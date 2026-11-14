@@ -1,5 +1,7 @@
 package com.freefile.ui.files
 
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.freefile.FreeFileApp
@@ -18,6 +20,7 @@ import com.freefile.vfs.VfsEntry
 import com.freefile.vfs.sortedForDisplay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -120,6 +123,8 @@ class FileViewModel(
         val searchOptions: SearchOptions = SearchOptions(),
         val showHidden: Boolean = false,
         val showSizes: Boolean = false,
+        /** 设置"预览缩略图"：图片/视频以缩略图替代图标（分页加载）。 */
+        val showThumbnails: Boolean = false,
         val filterMode: FilterMode = FilterMode.ALL,
         /** 类型过滤集合（空 = 不过滤）。 */
         val typeFilters: Set<String> = emptySet(),
@@ -140,14 +145,14 @@ class FileViewModel(
         UiState(
             showHidden = AppSettings.state.value.showHidden,
             showSizes = AppSettings.state.value.computeSizes,
+            showThumbnails = AppSettings.state.value.thumbnails,
             indexEnabled = AppSettings.state.value.indexEnabled,
             viewMode = runCatching {
                 AppSettings.state.value.viewMode.let { ViewMode.valueOf(it) }
             }.getOrDefault(ViewMode.LIST),
             searchOptions = SearchOptions(
                 searchDepth = AppSettings.state.value.searchDepth,
-                regex = AppSettings.state.value.searchRegex,
-                caseSensitive = AppSettings.state.value.searchExact
+                exactName = AppSettings.state.value.searchExact
             )
         )
     )
@@ -156,12 +161,29 @@ class FileViewModel(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    /**
+     * 列表/网格滚动状态：提升到 ViewModel，避免单/双窗格切换时
+     * FileListContent 重组导致 rememberLazyListState 重建而滚动回顶部。
+     */
+    val listState = LazyListState()
+    val gridState = LazyGridState()
+
     /** 原始目录数据（未过滤未排序）。 */
     private var allEntries: List<VfsEntry> = emptyList()
+
+    /**
+     * 最近一次"全量搜索"的完整结果集。
+     * 用于"在结果中搜索"逐级收窄：收窄时以上一次全量结果为基础，
+     * 因此删除关键词可以扩大回上一级结果，而无需重新扫描目录。
+     */
+    private var searchResults: List<VfsEntry> = emptyList()
 
     private var loadJob: Job? = null
     private var computeJob: Job? = null
     private var searchJob: Job? = null
+
+    /** 搜索输入防抖时长（毫秒）。 */
+    private val SEARCH_DEBOUNCE_MS = 180L
 
     private val backStack = ArrayDeque<String>()
     private val forwardStack = ArrayDeque<String>()
@@ -183,6 +205,9 @@ class FileViewModel(
                     // 大小计算开关切换后重载当前目录（需求 8：按需计算）
                     changed = true
                 }
+                if (st.showThumbnails != s.thumbnails) {
+                    next = next.copy(showThumbnails = s.thumbnails); changed = true
+                }
                 if (st.indexEnabled != s.indexEnabled) {
                     next = next.copy(indexEnabled = s.indexEnabled); changed = true
                 }
@@ -191,16 +216,11 @@ class FileViewModel(
                 if (next.viewMode != persistedMode) {
                     next = next.copy(viewMode = persistedMode)
                 }
-                if (next.searchOptions.searchDepth != s.searchDepth ||
-                    next.searchOptions.regex != s.searchRegex ||
-                    next.searchOptions.caseSensitive != s.searchExact
-                ) {
+                // 搜索选项：仅"默认深度"跟随设置；正则/完全匹配/大小写由搜索对话框逐次决定，
+                // 不能被设置流覆盖（否则用户勾选的正则会被悄悄重置为 false）。
+                if (next.searchOptions.searchDepth != s.searchDepth) {
                     next = next.copy(
-                        searchOptions = next.searchOptions.copy(
-                            searchDepth = s.searchDepth,
-                            regex = s.searchRegex,
-                            caseSensitive = s.searchExact
-                        )
+                        searchOptions = next.searchOptions.copy(searchDepth = s.searchDepth)
                     )
                 }
                 if (changed) {
@@ -248,6 +268,7 @@ class FileViewModel(
         loadJob?.cancel()
         computeJob?.cancel()
         searchJob?.cancel()
+        searchResults = emptyList()
         _ui.update {
             it.copy(
                 loading = true, error = null, selection = emptySet(),
@@ -314,7 +335,7 @@ class FileViewModel(
         _ui.update { it.copy(highlightPath = filePath) }
     }
 
-    /** 后台重算显示列表（过滤 + 排序）。 */
+    /** 后台重算显示列表（过滤 + 排序）。仅在目录浏览模式使用；搜索结果由 [search] 维护。 */
     private fun applyView(resetLoading: Boolean = false) {
         val snapshot = _ui.value
         val source = allEntries
@@ -334,21 +355,16 @@ class FileViewModel(
                     snapshot.typeFilters.isEmpty() ||
                         snapshot.typeFilters.contains(FileTypes.categoryOf(it))
                 }
-                .filter {
-                    snapshot.searchQuery.isBlank() ||
-                        it.name.contains(snapshot.searchQuery, ignoreCase = true)
-                }
                 .toList()
             val sorted = filtered.sortedForDisplay(snapshot.sortBy, snapshot.sortAsc)
             withContext(Dispatchers.Main) {
                 _ui.update {
-                    it.copy(
+                    // 搜索期间目录视图的重算结果不得覆盖搜索结果
+                    if (it.searchMode) it
+                    else it.copy(
                         entries = sorted,
                         totalCount = source.size,
-                        loading = if (resetLoading) false else it.loading,
-                        // 普通（浅层）搜索：过滤完成即反馈匹配数量，供底部进度提示使用
-                        searchFound = if (snapshot.searchQuery.isBlank()) 0 else filtered.size,
-                        searching = false
+                        loading = if (resetLoading) false else it.loading
                     )
                 }
             }
@@ -410,59 +426,122 @@ class FileViewModel(
         _ui.update { it.copy(searchOptions = opts) }
     }
 
+    /**
+     * 发起搜索。
+     *
+     * - 空查询：退出搜索，回到当前目录视图。
+     * - 在结果中搜索（[SearchOptions.searchInResults] 且列表已在搜索模式）：
+     *   以上一次全量搜索结果为基准收窄，不重新扫描目录。
+     * - 当前目录（深度 0）且无内容搜索：直接对已加载的目录条目做内存过滤。
+     * - 其余情况：实时递归（或索引）搜索。
+     *
+     * 所有分支使用同一套文件名匹配规则（正则 / 通配符 / 子串 / 完全匹配），
+     * 保证浅搜索与深度搜索结果一致。
+     */
     fun search(query: String) {
-        val opts = _ui.value.searchOptions
+        val snapshot = _ui.value
+        val opts = snapshot.searchOptions
         if (query.isBlank()) {
             // 清空搜索 → 回到目录视图
             searchJob?.cancel()
-            if (_ui.value.searchMode) {
-                _ui.update { it.copy(searchQuery = "", searchMode = false) }
-                applyView(resetLoading = false)
-            } else {
-                _ui.update { it.copy(searchQuery = "") }
-                applyView()
-            }
+            searchResults = emptyList()
+            _ui.update { it.copy(searchQuery = "", searchMode = false, searching = false, searchFound = 0) }
+            applyView()
             return
         }
-        if (opts.searchDepth == 0 && !opts.regex && !opts.advanced) {
-            // 浅搜索：本地即时过滤（原逻辑，已在分线程 applyView 中执行）
-            searchJob?.cancel()
-            _ui.update { it.copy(searchQuery = query, searchMode = false) }
-            applyView()
-        } else {
-            // 深度/正则搜索：走 SearchEngine（索引或递归）
-            searchJob?.cancel()
-            _ui.update { it.copy(searchQuery = query, searchMode = true, loading = true, searching = true, searchFound = 0) }
-            searchJob = viewModelScope.launch {
-                try {
-                    // 是否走索引：由本次搜索对话框的复选框决定；索引未就绪或内容搜索时回退实时搜索
-                    val wantIndex = opts.useIndex &&
-                        SearchEngine.indexState.value is IndexState.Ready &&
-                        !(opts.advanced && opts.contentPattern.isNotBlank())
-                    val results: List<VfsEntry> = if (wantIndex) {
-                        SearchEngine.searchIndexed(ctx, query, opts)
-                    } else {
-                        SearchEngine.searchLive(
-                            root = _ui.value.path,
+        // 非法正则：直接提示，不执行搜索（保留当前列表）
+        if (!SearchEngine.isValidQuery(query, opts) || SearchEngine.isContentPatternInvalid(opts)) {
+            _messages.tryEmit(ctx.getString(R.string.msg_search_invalid_pattern))
+            return
+        }
+
+        searchJob?.cancel()
+        val refine = snapshot.searchMode && opts.searchInResults
+        val root = snapshot.path
+        _ui.update {
+            it.copy(
+                searchQuery = query,
+                searchMode = true,
+                searching = true,
+                loading = false,
+                // 搜索会替换列表内容，先清空选中，避免短按被"多选切换"截获而无法跳转
+                selection = emptySet(),
+                searchFound = if (refine) it.searchFound else 0
+            )
+        }
+        selectionAnchor = null
+
+        searchJob = viewModelScope.launch {
+            // 输入防抖：连续输入只执行最后一次，避免每个字符都触发全盘扫描
+            delay(SEARCH_DEBOUNCE_MS)
+            try {
+                val results: List<VfsEntry> = withContext(Dispatchers.IO) {
+                    when {
+                        // 1) 在结果中搜索：收窄上一次全量结果（基准保持不变，删字符可回退）
+                        refine -> filterEntries(searchResults, query, opts)
+                        // 2) 浅搜索：直接过滤当前目录已加载条目，无需再次列目录
+                        opts.searchDepth == 0 &&
+                            !(opts.advanced && opts.contentPattern.isNotBlank()) ->
+                            filterEntries(allEntries, query, opts)
+                        // 3) 索引搜索（限定在当前目录范围内，保持"搜索子目录"语义一致）
+                        opts.useIndex &&
+                            SearchEngine.indexState.value is IndexState.Ready &&
+                            !(opts.advanced && opts.contentPattern.isNotBlank()) ->
+                            SearchEngine.searchIndexed(ctx, query, opts, root)
+                        // 4) 实时递归搜索
+                        else -> SearchEngine.searchLive(
+                            root = root,
                             query = query,
                             opts = opts,
+                            // 用户已修改关键词 / 离开搜索 → 立即停止扫描
+                            isCancelled = { _ui.value.searchQuery != query },
                             onProgress = { found, _ ->
-                                // 仅在本次查询仍有效时刷新进度，避免切换关键词后串台
-                                if (_ui.value.searchQuery == query && _ui.value.loading) {
+                                if (_ui.value.searchQuery == query && _ui.value.searching) {
                                     _ui.update { it.copy(searchFound = found) }
                                 }
                             }
                         )
                     }
-                    val sorted = results.sortedForDisplay(_ui.value.sortBy, _ui.value.sortAsc)
-                    _ui.update {
-                        it.copy(entries = sorted, totalCount = results.size, loading = false, searching = false, searchFound = results.size)
-                    }
-                } catch (e: Exception) {
-                    _ui.update { it.copy(loading = false, searching = false, error = e.message ?: "N/A") }
+                }
+                // 结果已过期（用户又输入了新的关键词）→ 丢弃
+                if (_ui.value.searchQuery != query) return@launch
+                val sorted = results.sortedForDisplay(_ui.value.sortBy, _ui.value.sortAsc)
+                // 收窄搜索不覆盖全量基准，保证删除关键词时能扩大范围
+                if (!refine) searchResults = results
+                _ui.update {
+                    if (it.searchQuery != query) it
+                    else it.copy(
+                        entries = sorted,
+                        totalCount = results.size,
+                        loading = false,
+                        searching = false,
+                        searchFound = results.size
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _ui.update {
+                    if (it.searchQuery != query) it
+                    else it.copy(loading = false, searching = false, error = e.message ?: "N/A")
                 }
             }
         }
+    }
+
+    /** 按统一匹配规则过滤给定条目集合（文件名 + 大小/时间 + 内容）。 */
+    private suspend fun filterEntries(
+        base: List<VfsEntry>,
+        query: String,
+        opts: SearchOptions
+    ): List<VfsEntry> {
+        val matcher = SearchEngine.compileMatcher(query, opts) ?: return emptyList()
+        val contentRegex = SearchEngine.compileContentRegex(opts)
+        val out = ArrayList<VfsEntry>()
+        for (e in base) {
+            if (SearchEngine.entryMatches(e, matcher, opts, contentRegex)) out.add(e)
+        }
+        return out
     }
 
     // ---------- 过滤（需求 6：基础模式 + 类型多选） ----------

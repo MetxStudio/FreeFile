@@ -13,16 +13,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Folder
@@ -39,24 +46,57 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.compose.SubcomposeAsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
 import com.freefile.R
 import com.freefile.util.Format
 import com.freefile.vfs.VfsEntry
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
+
+/** 缩略图分页大小：每页 [ThumbPageSize] 项，只加载当前页与前后各一页。 */
+private const val ThumbPageSize = 24
+
+/** 缩略图解码尺寸（px）：列表项小、网格项大，避免按原图解码。 */
+private const val ThumbListSize = 96
+private const val ThumbGridSize = 240
+
+/** 该条目能否生成缩略图：图片/视频，且为可本地直接解码的路径。 */
+private fun canThumbnail(entry: VfsEntry): Boolean =
+    !entry.isDirectory &&
+        !entry.path.startsWith("remote://") &&
+        !entry.path.contains("#/") &&
+        (FileTypes.categoryOf(entry) == FileTypes.IMAGE ||
+            FileTypes.categoryOf(entry) == FileTypes.VIDEO)
 
 /** 按扩展名/类型挑选图标（与 FileTypes.categoryOf 对应）。 */
 fun entryIcon(entry: VfsEntry): ImageVector = when (FileTypes.categoryOf(entry)) {
@@ -89,6 +129,8 @@ fun entryIconTint(entry: VfsEntry): Color = when (FileTypes.categoryOf(entry)) {
 @Composable
 fun FileListContent(
     state: FileViewModel.UiState,
+    listState: LazyListState,
+    gridState: LazyGridState,
     onOpen: (VfsEntry) -> Unit,
     onLongPress: (VfsEntry) -> Unit,
     onGoUp: () -> Unit,
@@ -101,6 +143,16 @@ fun FileListContent(
             onLongPress(entry)
         }
     }
+    // 点击后先让水波纹扩散 50ms，再进入下一目录 / 打开文件
+    val scope = rememberCoroutineScope()
+    val handleOpen: (VfsEntry) -> Unit = remember(onOpen, scope) {
+        { entry ->
+            scope.launch {
+                delay(50)
+                onOpen(entry)
+            }
+        }
+    }
 
     // ".." 仅在非根目录且非搜索结果模式显示
     // remote:// 位置根无上级，不显示 ".."
@@ -111,6 +163,45 @@ fun FileListContent(
         state.path != "/" &&
         !state.searchMode &&
         !isRemoteRoot
+
+    // 缩略图分页窗口：随滚动按页推进，只加载可见页与相邻页
+    val parentOffset = if (showParentItem) 1 else 0
+    val thumbPages by remember(parentOffset, state.viewMode) {
+        derivedStateOf {
+            val firstIndex = if (state.viewMode == ViewMode.LIST) {
+                listState.firstVisibleItemIndex
+            } else {
+                gridState.firstVisibleItemIndex
+            }
+            val firstEntry = (firstIndex - parentOffset).coerceAtLeast(0)
+            val page = firstEntry / ThumbPageSize
+            // 当前页 + 后续两页（上方已加载过的页无需重复预取）
+            page * ThumbPageSize..(page * ThumbPageSize + ThumbPageSize * 3 - 1)
+        }
+    }
+
+    // 分页预取：窗口内条目解码为缩略图放入 Coil 缓存，滚动翻页时增量加载
+    val context = LocalContext.current
+    LaunchedEffect(thumbPages, state.entries, state.showThumbnails, state.viewMode) {
+        if (!state.showThumbnails) return@LaunchedEffect
+        val lastIndex = state.entries.lastIndex
+        if (lastIndex < 0) return@LaunchedEffect
+        val sizePx = if (state.viewMode == ViewMode.LIST) ThumbListSize else ThumbGridSize
+        for (i in thumbPages.first..minOf(thumbPages.last, lastIndex)) {
+            val entry = state.entries[i]
+            if (!canThumbnail(entry)) continue
+            context.imageLoader.enqueue(
+                ImageRequest.Builder(context)
+                    .data(File(entry.path))
+                    .size(sizePx)
+                    .build()
+            )
+        }
+    }
+
+    /** 条目是否在缩略图窗口内（窗口外的条目只显示图标，避免大目录全量解码）。 */
+    fun thumbEnabled(index: Int): Boolean =
+        state.showThumbnails && index in thumbPages && canThumbnail(state.entries[index])
 
     Box(modifier = modifier.fillMaxSize()) {
         when {
@@ -167,7 +258,7 @@ fun FileListContent(
                 }
             }
             state.viewMode == ViewMode.LIST -> {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                     if (showParentItem) item(key = "..", contentType = { "parent" }) {
                         ParentRow(onGoUp)
                     }
@@ -175,12 +266,13 @@ fun FileListContent(
                         state.entries,
                         key = { _, e -> e.path },
                         contentType = { _, e -> FileTypes.categoryOf(e) }
-                    ) { _, entry ->
+                    ) { index, entry ->
                         FileRow(
                             entry = entry,
                             selected = state.selection.contains(entry.path),
                             showSizes = state.showSizes,
-                            onOpen = onOpen,
+                            thumbnail = thumbEnabled(index),
+                            onOpen = handleOpen,
                             onLongPress = handleLongPress
                         )
                     }
@@ -191,6 +283,7 @@ fun FileListContent(
                 val cellMin = if (state.viewMode == ViewMode.LARGE_ICON) 144.dp else 96.dp
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = cellMin),
+                    state = gridState,
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -202,12 +295,13 @@ fun FileListContent(
                         state.entries,
                         key = { _, e -> e.path },
                         contentType = { _, e -> FileTypes.categoryOf(e) }
-                    ) { _, entry ->
+                    ) { index, entry ->
                         FileGridCell(
                             entry = entry,
                             selected = state.selection.contains(entry.path),
                             showSizes = state.showSizes,
-                            onOpen = onOpen,
+                            thumbnail = thumbEnabled(index),
+                            onOpen = handleOpen,
                             onLongPress = handleLongPress
                         )
                     }
@@ -265,6 +359,117 @@ private fun SearchProgressBar(found: Int, searching: Boolean, modifier: Modifier
     }
 }
 
+/**
+ * 窗格底部滚动进度条：可拖动，也可输入序号跳转到第 n 项。
+ *
+ * 状态绑定到传入的 [LazyListState] / [LazyGridState]，即所属窗格自己的列表。
+ */
+@Composable
+fun PaneProgressBar(
+    listState: LazyListState,
+    gridState: LazyGridState,
+    isList: Boolean,
+    totalItems: Int,
+    modifier: Modifier = Modifier
+) {
+    if (totalItems <= 0) return
+    val scope = rememberCoroutineScope()
+    val firstIndex = if (isList) listState.firstVisibleItemIndex else gridState.firstVisibleItemIndex
+    val visibleCount = if (isList) listState.layoutInfo.visibleItemsInfo.size
+    else gridState.layoutInfo.visibleItemsInfo.size
+    val maxStart = (totalItems - visibleCount).coerceAtLeast(0)
+    val scrollable = maxStart > 0
+
+    var dragging by remember { mutableStateOf(false) }
+    var dragValue by remember { mutableStateOf(0f) }
+    var input by remember { mutableStateOf("") }
+    var lastTarget by remember { mutableStateOf(-1) }
+
+    fun scrollToIndex(idx: Int, throttle: Boolean = false) {
+        val target = idx.coerceIn(0, (totalItems - 1).coerceAtLeast(0))
+        // 拖动过程中同一目标不重复触发，避免产生大量协程
+        if (throttle && target == lastTarget) return
+        lastTarget = target
+        scope.launch {
+            if (isList) listState.scrollToItem(target) else gridState.scrollToItem(target)
+        }
+    }
+
+    // 拖动时使用本地值，避免与列表自身滚动状态互相覆盖
+    val sliderValue = if (dragging) dragValue
+    else firstIndex.toFloat().coerceIn(0f, maxStart.toFloat())
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "${(firstIndex + 1).coerceAtMost(totalItems)}/$totalItems",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+        Slider(
+            value = sliderValue,
+            onValueChange = { v ->
+                dragging = true
+                dragValue = v
+                scrollToIndex(v.toInt(), throttle = true)
+            },
+            onValueChangeFinished = {
+                dragging = false
+                lastTarget = -1
+            },
+            valueRange = 0f..maxStart.toFloat().coerceAtLeast(1f),
+            enabled = scrollable,
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 6.dp)
+        )
+        // 序号输入：输入后按键盘"前往"跳转到第 n 项
+        BasicTextField(
+            value = input,
+            onValueChange = { s -> input = s.filter { it.isDigit() }.take(9) },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.labelMedium.copy(
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            ),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Number,
+                imeAction = ImeAction.Go
+            ),
+            keyboardActions = KeyboardActions(onGo = {
+                input.toIntOrNull()?.let { scrollToIndex(it - 1) }
+                input = ""
+            }),
+            modifier = Modifier
+                .width(52.dp)
+                .height(30.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(horizontal = 4.dp),
+            decorationBox = { inner ->
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (input.isEmpty()) {
+                        Text(
+                            "n",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    inner()
+                }
+            }
+        )
+    }
+}
+
 /** ".." 上级条目（列表样式）。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -273,7 +478,6 @@ private fun ParentRow(onGoUp: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(10.dp))
             .combinedClickable(onClick = onGoUp)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -333,16 +537,76 @@ private fun ParentGridCell(onGoUp: () -> Unit) {
     }
 }
 
+/**
+ * 条目图标/缩略图。
+ * [thumbnail] 为 true 时用 Coil 加载图片/视频首帧；加载中与失败均回退为类型图标。
+ */
+@Composable
+private fun EntryThumbnail(
+    entry: VfsEntry,
+    thumbnail: Boolean,
+    sizePx: Int,
+    iconSize: Dp,
+    modifier: Modifier = Modifier
+) {
+    val icon = remember(entry.path) { entryIcon(entry) }
+    if (!thumbnail) {
+        if (entry.isDirectory) {
+            // 文件夹：主题色底 + 居中白色文件夹图形
+            Box(
+                modifier = modifier.background(MaterialTheme.colorScheme.primary),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Folder,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.fillMaxSize(0.58f)
+                )
+            }
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = entryIconTint(entry),
+                modifier = Modifier.size(iconSize)
+            )
+        }
+        return
+    }
+    val tint = entryIconTint(entry)
+    SubcomposeAsyncImage(
+        model = ImageRequest.Builder(LocalContext.current)
+            .data(File(entry.path))
+            .size(sizePx)
+            .crossfade(true)
+            .build(),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier,
+        loading = {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = tint.copy(alpha = 0.45f), modifier = Modifier.size(iconSize * 0.7f))
+            }
+        },
+        error = {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = tint, modifier = Modifier.size(iconSize * 0.7f))
+            }
+        }
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileRow(
     entry: VfsEntry,
     selected: Boolean,
     showSizes: Boolean,
+    thumbnail: Boolean,
     onOpen: (VfsEntry) -> Unit,
     onLongPress: (VfsEntry) -> Unit
 ) {
-    val icon = remember(entry.path) { entryIcon(entry) }
     val folderLabel = stringResource(R.string.folder_label)
     val subtitle = remember(entry.path, entry.size, entry.lastModified, showSizes, folderLabel) {
         // 需求 8：仅当设置开启"计算文件大小"时才显示大小；目录只显示类型
@@ -357,7 +621,6 @@ private fun FileRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(10.dp))
             .background(
                 if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
                 else Color.Transparent
@@ -369,11 +632,14 @@ private fun FileRow(
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = entryIconTint(entry),
-            modifier = Modifier.size(38.dp)
+        EntryThumbnail(
+            entry = entry,
+            thumbnail = thumbnail,
+            sizePx = ThumbListSize,
+            iconSize = 38.dp,
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
         )
         Spacer(Modifier.size(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -413,10 +679,10 @@ private fun FileGridCell(
     entry: VfsEntry,
     selected: Boolean,
     showSizes: Boolean,
+    thumbnail: Boolean,
     onOpen: (VfsEntry) -> Unit,
     onLongPress: (VfsEntry) -> Unit
 ) {
-    val icon = remember(entry.path) { entryIcon(entry) }
     val sizeText = remember(entry.path, entry.size, showSizes) {
         if (entry.isDirectory || !showSizes) "" else Format.size(entry.size)
     }
@@ -442,17 +708,21 @@ private fun FileGridCell(
                 .aspectRatio(1f),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = entryIconTint(entry),
-                modifier = Modifier.size(44.dp)
+            EntryThumbnail(
+                entry = entry,
+                thumbnail = thumbnail,
+                sizePx = ThumbGridSize,
+                iconSize = 44.dp,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(8.dp))
             )
             if (selected) {
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    // 文件夹图标为白色图形 + 主题色底，选中标记用白色保证可见
+                    tint = if (entry.isDirectory) Color.White else MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .size(20.dp)

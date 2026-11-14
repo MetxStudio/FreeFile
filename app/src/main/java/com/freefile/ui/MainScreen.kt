@@ -1,5 +1,8 @@
 package com.freefile.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
@@ -161,6 +164,7 @@ import com.freefile.ui.files.FileClipboard
 import com.freefile.ui.files.FilterMode
 import com.freefile.ui.files.FileTypes
 import com.freefile.ui.files.FileViewModel
+import com.freefile.ui.files.PaneProgressBar
 import com.freefile.ui.files.ViewMode
 import com.freefile.ui.network.AddNetworkDialog
 import com.freefile.ui.tabs.Pane
@@ -398,17 +402,39 @@ fun MainScreen() {
     val activeVm = if (activePane == Pane.LEFT) leftVm else rightVm
     val otherVm = if (activePane == Pane.LEFT) rightVm else leftVm
     val activeUi by activeVm.ui.collectAsState()
+    // 全页面底部滚动进度条：条目总数（含 ".."），跟随当前活动窗格
+    val progressIsRemoteRoot = activeUi.path.startsWith("remote://") &&
+        !activeUi.path.removePrefix("remote://").trimEnd('/').contains('/')
+    val progressShowParent = activeUi.path.isNotBlank() &&
+        activeUi.path.trimEnd('/') != "" &&
+        activeUi.path != "/" &&
+        !activeUi.searchMode &&
+        !progressIsRemoteRoot
+    val progressTotalItems = activeUi.entries.size + if (progressShowParent) 1 else 0
     val copyLabel = stringResource(R.string.copy)
     val moveLabel = stringResource(R.string.sel_move)
 
-    // 返回键：优先关闭抽屉/子页面，不直接结束 Activity
+    // 返回键：优先关闭抽屉/子页面；否则"再按一次退出"（3 秒内二次返回才退出）
+    var lastBackAt by remember { mutableStateOf(0L) }
     BackHandler(
-        enabled = leftDrawerState.isOpen || rightDrawerState.isOpen || showAddNetwork
+        enabled = true
     ) {
-        scope.launch {
-            if (rightDrawerState.isOpen) rightDrawerState.close()
-            if (leftDrawerState.isOpen) leftDrawerState.close()
-            showAddNetwork = false
+        if (leftDrawerState.isOpen || rightDrawerState.isOpen || showAddNetwork) {
+            scope.launch {
+                if (rightDrawerState.isOpen) rightDrawerState.close()
+                if (leftDrawerState.isOpen) leftDrawerState.close()
+                showAddNetwork = false
+            }
+        } else {
+            val now = System.currentTimeMillis()
+            if (now - lastBackAt <= EXIT_CONFIRM_WINDOW_MS) {
+                context.findActivity()?.finish()
+            } else {
+                lastBackAt = now
+                FreeFileApp.instance.mainScope.launch {
+                    snackbar.showSnackbar(context.getString(R.string.exit_confirm))
+                }
+            }
         }
     }
 
@@ -474,6 +500,8 @@ fun MainScreen() {
 
     ModalNavigationDrawer(
         drawerState = leftDrawerState,
+        // 左边缘滑动让给系统返回手势（"再按一次退出"），抽屉仅由汉堡按钮展开
+        gesturesEnabled = false,
         drawerContent = {
             DrawerContent(
                 permSnapshot = permSnapshot,
@@ -745,6 +773,16 @@ fun MainScreen() {
                                 onToast = { toast(it) }
                             )
                         }
+
+                        // 全页面底部滚动进度条（整页宽度，绑定活动窗格）
+                        if (!activeUi.loading && activeUi.error == null && progressTotalItems > 0) {
+                            PaneProgressBar(
+                                listState = activeVm.listState,
+                                gridState = activeVm.gridState,
+                                isList = activeUi.viewMode == ViewMode.LIST,
+                                totalItems = progressTotalItems
+                            )
+                        }
                     }
                 }
             }
@@ -866,6 +904,7 @@ fun MainScreen() {
                     initialOptions = activeUi.searchOptions,
                     indexEnabled = activeUi.indexEnabled,
                     indexState = indexState,
+                    inSearchMode = activeUi.searchMode,
                     onBuildIndex = {
                         scope.launch { SearchEngine.buildIndex(FreeFileApp.instance) }
                     },
@@ -2245,6 +2284,9 @@ private fun SearchPanel(vm: FileViewModel, onClose: () -> Unit) {
             ) {
                 Text(
                     when {
+                        // 已在结果列表中继续收窄时给出明确提示
+                        ui.searchMode && ui.searchOptions.searchInResults ->
+                            stringResource(R.string.search_refining_hint)
                         ui.indexEnabled && indexState is IndexState.Ready ->
                             stringResource(R.string.search_index_hint)
                         ui.indexEnabled && indexState is IndexState.Building ->
@@ -2340,4 +2382,14 @@ private fun TypeChip(
         onClick = onClick,
         label = { Text(stringResource(labelRes)) }
     )
+}
+
+/** "再按一次退出"的有效时间窗（毫秒）。 */
+private const val EXIT_CONFIRM_WINDOW_MS = 3000L
+
+/** 向上解包 ContextWrapper，取出宿主 Activity。 */
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

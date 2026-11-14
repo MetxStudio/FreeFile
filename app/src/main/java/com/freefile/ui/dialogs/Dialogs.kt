@@ -778,6 +778,11 @@ fun ConfirmDeleteDialog(
 
 // ==================== 文件属性 ====================
 
+/** 单个属性条目（标签 + 值）。 */
+data class PropItem(val label: String, val value: String) {
+    fun toLine(): String = "$label: $value"
+}
+
 /** 属性对话框：基本信息 + 按需计算 MD5/SHA-256。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -788,10 +793,49 @@ fun PropertiesDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // 使用 entry.path 作为 key，防止对话框重建时丢失哈希结果（解决问题 1：结果一闪而逝）
+    // 使用 entry.path 作为 key，防止对话框重建时丢失哈希结果
     var md5 by remember(entry.path) { mutableStateOf<String?>(null) }
     var sha256 by remember(entry.path) { mutableStateOf<String?>(null) }
     var computing by remember(entry.path) { mutableStateOf(false) }
+    // 目录大小异步计算结果
+    var dirSize by remember(entry.path) { mutableStateOf<Long?>(null) }
+    var dirItemCount by remember(entry.path) { mutableStateOf<Int?>(null) }
+    var computingSize by remember(entry.path) { mutableStateOf(false) }
+    // 更多属性对话框开关
+    var showMore by remember { mutableStateOf(false) }
+
+    // 目录大小异步计算（修复：文件夹大小一直显示"计算中"不更新的问题）
+    LaunchedEffect(entry.path, entry.isDirectory) {
+        if (entry.isDirectory) {
+            computingSize = true
+            dirSize = null
+            dirItemCount = null
+            scope.launch(Dispatchers.IO) {
+                val size = try {
+                    com.freefile.vfs.EngineSelector.select(entry.path).sizeOf(entry.path)
+                } catch (e: Throwable) {
+                    -1L
+                }
+                val count = try {
+                    com.freefile.vfs.EngineSelector.select(entry.path).list(entry.path).size
+                } catch (e: Throwable) {
+                    -1
+                }
+                withContext(Dispatchers.Main) {
+                    dirSize = size
+                    dirItemCount = count
+                    computingSize = false
+                }
+            }
+        }
+    }
+
+    if (showMore) {
+        MorePropertiesDialog(
+            entry = entry,
+            onDismiss = { showMore = false }
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -801,12 +845,33 @@ fun PropertiesDialog(
                 PropertyRow(stringResource(R.string.prop_name), entry.name)
                 PropertyRow(stringResource(R.string.prop_path), entry.path)
                 PropertyRow(stringResource(R.string.prop_type), if (entry.isDirectory) stringResource(R.string.folder_label) else entry.extension.ifEmpty { stringResource(R.string.file_label) })
-                PropertyRow(
-                    stringResource(R.string.prop_size),
-                    if (entry.isDirectory) entryCount?.let { stringResource(R.string.prop_dir_stats, it.first, it.second) } ?: stringResource(R.string.computing)
-                    else Format.size(entry.size)
-                )
+                if (entry.isDirectory) {
+                    // 目录：显示计算中的总大小与直接子项数
+                    val sizeText = when {
+                        dirSize == null -> stringResource(R.string.prop_computing_size)
+                        dirSize!! < 0 -> stringResource(R.string.prop_unavailable)
+                        else -> Format.size(dirSize!!)
+                    }
+                    PropertyRow(stringResource(R.string.prop_size), sizeText)
+                    val countText = when {
+                        dirItemCount == null -> stringResource(R.string.computing)
+                        dirItemCount!! < 0 -> stringResource(R.string.prop_unavailable)
+                        else -> dirItemCount!!.toString()
+                    }
+                    PropertyRow(stringResource(R.string.prop_dir_item_count), countText)
+                } else {
+                    PropertyRow(stringResource(R.string.prop_size), Format.size(entry.size))
+                }
                 PropertyRow(stringResource(R.string.prop_modified), Format.time(entry.lastModified))
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { showMore = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.prop_more))
+                }
                 if (!entry.isDirectory) {
                     Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -908,6 +973,546 @@ private fun PropertyRow(label: String, value: String) {
             overflow = TextOverflow.Ellipsis
         )
     }
+}
+
+// ==================== 更多属性 ====================
+
+/**
+ * 收集文件/文件夹的详细属性（POSIX、DOS、存储卷、媒体元数据等）。
+ * 所有耗时操作在后台线程执行，结果以分组返回。
+ */
+private data class MorePropsResult(
+    val basic: List<PropItem>,
+    val posix: List<PropItem>,
+    val dos: List<PropItem>,
+    val storage: List<PropItem>,
+    val media: List<PropItem>,
+    val apk: List<PropItem>
+) {
+    val all: List<PropItem> get() = basic + posix + dos + storage + media + apk
+}
+
+/** 更多属性对话框：详尽的文件系统 / POSIX / DOS / 存储卷 / 媒体元数据。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MorePropertiesDialog(
+    entry: VfsEntry,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var result by remember(entry.path) { mutableStateOf<MorePropsResult?>(null) }
+    var loading by remember(entry.path) { mutableStateOf(true) }
+
+    LaunchedEffect(entry.path) {
+        withContext(Dispatchers.IO) {
+            val r = collectMoreProps(context, entry)
+            withContext(Dispatchers.Main) {
+                result = r
+                loading = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.prop_more_title), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (result != null) {
+                    TextButton(onClick = {
+                        val text = result!!.all.joinToString("\n") { it.toLine() }
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("properties", text))
+                        Toast.makeText(context, R.string.prop_copied_all, Toast.LENGTH_SHORT).show()
+                    }) { Text(stringResource(R.string.prop_copy_all)) }
+                }
+            }
+        },
+        text = {
+            if (loading || result == null) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    PropSection(title = stringResource(R.string.prop_basic), items = result!!.basic)
+                    if (result!!.posix.isNotEmpty()) {
+                        PropSection(title = stringResource(R.string.prop_posix), items = result!!.posix)
+                    }
+                    if (result!!.dos.isNotEmpty()) {
+                        PropSection(title = stringResource(R.string.prop_dos), items = result!!.dos)
+                    }
+                    if (result!!.storage.isNotEmpty()) {
+                        PropSection(title = stringResource(R.string.prop_storage), items = result!!.storage)
+                    }
+                    if (result!!.media.isNotEmpty()) {
+                        PropSection(title = stringResource(R.string.prop_media_info), items = result!!.media)
+                    }
+                    if (result!!.apk.isNotEmpty()) {
+                        PropSection(title = stringResource(R.string.prop_apk), items = result!!.apk)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } }
+    )
+}
+
+@Composable
+private fun PropSection(title: String, items: List<PropItem>) {
+    if (items.isEmpty()) return
+    Spacer(Modifier.height(8.dp))
+    Text(
+        title,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary
+    )
+    Spacer(Modifier.height(4.dp))
+    items.forEach { item ->
+        PropertyRow(item.label, item.value)
+    }
+}
+
+/** 后台收集详细属性。 */
+private suspend fun collectMoreProps(context: Context, entry: VfsEntry): MorePropsResult {
+    val basic = mutableListOf<PropItem>()
+    val posix = mutableListOf<PropItem>()
+    val dos = mutableListOf<PropItem>()
+    val storage = mutableListOf<PropItem>()
+    val media = mutableListOf<PropItem>()
+    val apk = mutableListOf<PropItem>()
+
+    val yes = context.getString(R.string.prop_yes)
+    val no = context.getString(R.string.prop_no)
+    val unavailable = context.getString(R.string.prop_unavailable)
+    // 远程 / 压缩包内条目没有可访问的本地路径，只展示 VFS 提供的真实信息
+    val localPath = !entry.path.startsWith("remote://") && !entry.path.contains("#/")
+    val file = java.io.File(entry.path)
+    val stat = if (localPath) {
+        try { android.system.Os.lstat(entry.path) } catch (e: Throwable) { null }
+    } else null
+
+    // ===== 基本信息 =====
+    basic += PropItem(context.getString(R.string.prop_name), entry.name)
+    basic += PropItem(context.getString(R.string.prop_path), entry.path)
+    val mode = stat?.st_mode ?: 0
+    val typeName = when (mode and 0xF000) {
+        0x8000 -> context.getString(R.string.prop_file)
+        0x4000 -> context.getString(R.string.prop_directory)
+        0xA000 -> context.getString(R.string.prop_symlink_type)
+        0x6000 -> context.getString(R.string.prop_block_device)
+        0x2000 -> context.getString(R.string.prop_char_device)
+        0x1000 -> context.getString(R.string.prop_fifo)
+        0xC000 -> context.getString(R.string.prop_socket)
+        else -> if (entry.isDirectory) context.getString(R.string.prop_directory)
+        else context.getString(R.string.prop_file)
+    }
+    basic += PropItem(context.getString(R.string.prop_type), typeName)
+    basic += PropItem(
+        context.getString(R.string.prop_size),
+        if (entry.isDirectory) {
+            val size = try { com.freefile.vfs.EngineSelector.select(entry.path).sizeOf(entry.path) } catch (e: Throwable) { -1L }
+            if (size < 0) unavailable else Format.size(size)
+        } else Format.size(entry.size)
+    )
+    if (entry.isDirectory) {
+        // 直接子项数量与是否为空（仅本地可列举时展示）
+        val children = try { file.list() } catch (e: Throwable) { null }
+        if (children != null) {
+            basic += PropItem(context.getString(R.string.prop_dir_item_count), children.size.toString())
+            basic += PropItem(context.getString(R.string.prop_dir_empty), if (children.isEmpty()) yes else no)
+        }
+    }
+    if (!entry.isDirectory) {
+        val mime = android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(entry.extension.lowercase())
+        if (!mime.isNullOrEmpty()) {
+            basic += PropItem(context.getString(R.string.prop_media_mimetype), mime)
+        }
+    }
+
+    if (!localPath) {
+        return MorePropsResult(basic, posix, dos, storage, media, apk)
+    }
+
+    basic += PropItem(context.getString(R.string.prop_exists), if (file.exists()) yes else no)
+    basic += PropItem(context.getString(R.string.prop_can_read), if (file.canRead()) yes else no)
+    basic += PropItem(context.getString(R.string.prop_can_write), if (file.canWrite()) yes else no)
+    basic += PropItem(context.getString(R.string.prop_can_execute), if (file.canExecute()) yes else no)
+    basic += PropItem(context.getString(R.string.prop_is_hidden), if (file.isHidden) yes else no)
+    basic += PropItem(context.getString(R.string.prop_modified), Format.time(file.lastModified()))
+
+    // NIO BasicFileAttributes（访问时间、创建时间、符号链接目标）
+    try {
+        val nioPath = file.toPath()
+        val attrs = java.nio.file.Files.readAttributes(
+            nioPath,
+            java.nio.file.attribute.BasicFileAttributes::class.java,
+            java.nio.file.LinkOption.NOFOLLOW_LINKS
+        )
+        val accessed = attrs.lastAccessTime().toMillis()
+        if (accessed > 0) {
+            basic += PropItem(context.getString(R.string.prop_accessed), Format.time(accessed))
+        }
+        val created = attrs.creationTime().toMillis()
+        if (created > 0) {
+            basic += PropItem(context.getString(R.string.prop_created), Format.time(created))
+        }
+        if (attrs.isSymbolicLink) {
+            val target = try { java.nio.file.Files.readSymbolicLink(nioPath).toString() } catch (e: Throwable) { unavailable }
+            basic += PropItem(context.getString(R.string.prop_symlink), target)
+        }
+    } catch (e: Throwable) { /* 忽略 */ }
+
+    // inode / 设备 ID / 硬链接数（来自 lstat，真实值）
+    if (stat != null) {
+        basic += PropItem(context.getString(R.string.prop_inode), stat.st_ino.toString())
+        basic += PropItem(context.getString(R.string.prop_device_id), stat.st_dev.toString())
+        basic += PropItem(context.getString(R.string.prop_hard_links), stat.st_nlink.toString())
+    }
+
+    // ===== POSIX 权限 =====
+    try {
+        val nioPath = file.toPath()
+        val posixAttrs = java.nio.file.Files.readAttributes(
+            nioPath,
+            java.nio.file.attribute.PosixFileAttributes::class.java,
+            java.nio.file.LinkOption.NOFOLLOW_LINKS
+        )
+        val owner = try { posixAttrs.owner().name } catch (e: Throwable) { null }
+        val group = try { posixAttrs.group().name } catch (e: Throwable) { null }
+        if (owner != null) {
+            posix += PropItem(
+                context.getString(R.string.prop_owner),
+                if (stat != null) "$owner (UID ${stat.st_uid})" else owner
+            )
+        }
+        if (group != null) {
+            posix += PropItem(
+                context.getString(R.string.prop_group),
+                if (stat != null) "$group (GID ${stat.st_gid})" else group
+            )
+        }
+        val perms = posixAttrs.permissions()
+        val octal = permsToOctal(perms)
+        posix += PropItem(context.getString(R.string.prop_permissions), "$octal (${rwxString(perms)})")
+    } catch (e: Throwable) {
+        // 不支持 POSIX 属性（如 FAT/exFAT）时退回 lstat 的真实数值
+        if (stat != null) {
+            posix += PropItem(context.getString(R.string.prop_owner), "UID ${stat.st_uid}")
+            posix += PropItem(context.getString(R.string.prop_group), "GID ${stat.st_gid}")
+            val mode = stat.st_mode and 0xFFF
+            posix += PropItem(context.getString(R.string.prop_permissions), "0${mode.toString(8)}")
+        }
+    }
+    // st_mode 完整值（含文件类型位）
+    if (stat != null) {
+        posix += PropItem(
+            context.getString(R.string.prop_st_mode),
+            "0" + Integer.toOctalString(stat.st_mode) + " ($typeName)"
+        )
+    }
+    // SELinux 上下文 / file capabilities：仅在当前应用确实可读时展示
+    try {
+        val label = android.system.Os.getxattr(entry.path, "security.selinux")
+            ?.toString(Charsets.UTF_8)?.trimEnd('\u0000')
+        if (!label.isNullOrBlank()) {
+            posix += PropItem(context.getString(R.string.prop_selinux), label)
+        }
+    } catch (e: Throwable) { /* 无权限读取，直接省略 */ }
+    try {
+        val caps = android.system.Os.getxattr(entry.path, "security.capability")
+        if (caps != null && caps.isNotEmpty()) {
+            posix += PropItem(
+                context.getString(R.string.prop_capabilities),
+                caps.joinToString("") { String.format(Locale.US, "%02x", it) }
+            )
+        }
+    } catch (e: Throwable) { /* 无权限读取，直接省略 */ }
+
+    // ===== DOS 属性 =====
+    try {
+        val nioPath = file.toPath()
+        val dosAttrs = java.nio.file.Files.readAttributes(
+            nioPath,
+            java.nio.file.attribute.DosFileAttributes::class.java,
+            java.nio.file.LinkOption.NOFOLLOW_LINKS
+        )
+        dos += PropItem(context.getString(R.string.prop_is_hidden), if (dosAttrs.isHidden) yes else no)
+        dos += PropItem(context.getString(R.string.prop_dos_readonly), if (dosAttrs.isReadOnly) yes else no)
+        dos += PropItem(context.getString(R.string.prop_dos_archive), if (dosAttrs.isArchive) yes else no)
+        dos += PropItem(context.getString(R.string.prop_dos_system), if (dosAttrs.isSystem) yes else no)
+    } catch (e: Throwable) { /* 忽略，不支持 DOS 属性 */ }
+
+    // ===== 存储卷 =====
+    try {
+        val storageManager = context.getSystemService(Context.STORAGE_SERVICE) as android.os.storage.StorageManager
+        val uuid = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                storageManager.getUuidForPath(file).toString()
+            } else unavailable
+        } catch (e: Throwable) { unavailable }
+        storage += PropItem(context.getString(R.string.prop_volume_uuid), uuid)
+        // 卷状态与卷类型
+        try {
+            val volume = storageManager.getStorageVolume(file)
+            if (volume != null) {
+                storage += PropItem(context.getString(R.string.prop_volume_state), volume.state)
+                val volumeType = when {
+                    volume.isEmulated -> context.getString(R.string.prop_volume_emulated)
+                    volume.isRemovable -> context.getString(R.string.prop_volume_removable)
+                    else -> context.getString(R.string.prop_volume_internal)
+                }
+                storage += PropItem(context.getString(R.string.prop_volume_type), volumeType)
+            }
+        } catch (e: Throwable) { /* 忽略 */ }
+        // 文件系统类型
+        try {
+            val store = java.nio.file.Files.getFileStore(file.toPath())
+            storage += PropItem(context.getString(R.string.prop_fs_type), store.type())
+        } catch (e: Throwable) { /* 忽略 */ }
+        // 卷总容量 / 可用容量（StatFs 为真实系统统计）
+        try {
+            val statFs = android.os.StatFs(entry.path)
+            storage += PropItem(context.getString(R.string.prop_volume_total), Format.size(statFs.totalBytes))
+            storage += PropItem(context.getString(R.string.prop_volume_free), Format.size(statFs.availableBytes))
+        } catch (e: Throwable) { /* 忽略 */ }
+    } catch (e: Throwable) { /* 忽略 */ }
+
+    // ===== 媒体元数据（仅对媒体文件）=====
+    val ext = entry.extension.lowercase()
+    val isMedia = ext in setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "mp4", "mkv", "avi", "mov", "mp3", "flac", "wav", "ogg", "m4a", "aac")
+    var hasResolution = false
+    if (isMedia && !entry.isDirectory) {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(entry.path)
+
+            fun addMeta(key: Int, labelRes: Int) {
+                retriever.extractMetadata(key)?.takeIf { it.isNotBlank() }?.let {
+                    media += PropItem(context.getString(labelRes), it)
+                }
+            }
+
+            addMeta(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE, R.string.prop_media_title)
+            addMeta(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST, R.string.prop_media_artist)
+            addMeta(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM, R.string.prop_media_album)
+            addMeta(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST, R.string.prop_media_album_artist)
+            addMeta(android.media.MediaMetadataRetriever.METADATA_KEY_COMPOSER, R.string.prop_media_composer)
+            addMeta(android.media.MediaMetadataRetriever.METADATA_KEY_GENRE, R.string.prop_media_genre)
+            addMeta(android.media.MediaMetadataRetriever.METADATA_KEY_YEAR, R.string.prop_media_year)
+            addMeta(android.media.MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER, R.string.prop_media_track)
+
+            val duration = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+            duration?.toLongOrNull()?.takeIf { it > 0 }?.let {
+                media += PropItem(context.getString(R.string.prop_media_duration), formatDuration(it))
+            }
+            val width = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+            val height = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            if (width != null && height != null && width != "0" && height != "0") {
+                media += PropItem(context.getString(R.string.prop_media_resolution), "${width}x${height}")
+                hasResolution = true
+            }
+            retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITRATE)
+                ?.toIntOrNull()?.takeIf { it > 0 }?.let {
+                    media += PropItem(context.getString(R.string.prop_media_bitrate), "${it / 1000} kbps")
+                }
+            // 采样率 / 声道数：MediaMetadataRetriever 不提供声道数常量，
+            // 统一从音频轨的 MediaFormat 读取真实值
+            try {
+                val extractor = android.media.MediaExtractor()
+                try {
+                    extractor.setDataSource(entry.path)
+                    for (i in 0 until extractor.trackCount) {
+                        val format = extractor.getTrackFormat(i)
+                        val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: continue
+                        if (!mime.startsWith("audio/")) continue
+                        if (format.containsKey(android.media.MediaFormat.KEY_SAMPLE_RATE)) {
+                            media += PropItem(
+                                context.getString(R.string.prop_media_samplerate),
+                                "${format.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE)} Hz"
+                            )
+                        }
+                        if (format.containsKey(android.media.MediaFormat.KEY_CHANNEL_COUNT)) {
+                            media += PropItem(
+                                context.getString(R.string.prop_media_channels),
+                                format.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT).toString()
+                            )
+                        }
+                        break
+                    }
+                } finally {
+                    try { extractor.release() } catch (e: Throwable) { /* 忽略 */ }
+                }
+            } catch (e: Throwable) { /* 忽略，无法解析音轨 */ }
+        } catch (e: Throwable) { /* 忽略，非媒体或无法解析 */ }
+        finally {
+            try { retriever.release() } catch (e: Throwable) { /* 忽略 */ }
+        }
+    }
+
+    // ===== 图片 EXIF（拍摄时间 / 方向 / GPS / 尺寸）=====
+    val imageExts = setOf("jpg", "jpeg", "png", "webp", "bmp", "gif", "heic", "heif", "tiff", "dng")
+    if (!entry.isDirectory && ext in imageExts) {
+        try {
+            val exif = androidx.exifinterface.media.ExifInterface(entry.path)
+            val dateTime = exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL)
+                ?: exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME)
+            dateTime?.takeIf { it.isNotBlank() }?.let {
+                media += PropItem(context.getString(R.string.prop_exif_datetime), it)
+            }
+            val orientationText = when (exif.getAttributeInt(
+                androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+                androidx.exifinterface.media.ExifInterface.ORIENTATION_UNDEFINED
+            )) {
+                androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL ->
+                    context.getString(R.string.prop_orientation_normal)
+                androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90 ->
+                    context.getString(R.string.prop_orientation_rotate_90)
+                androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_180 ->
+                    context.getString(R.string.prop_orientation_rotate_180)
+                androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270 ->
+                    context.getString(R.string.prop_orientation_rotate_270)
+                androidx.exifinterface.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL ->
+                    context.getString(R.string.prop_orientation_flip_h)
+                androidx.exifinterface.media.ExifInterface.ORIENTATION_FLIP_VERTICAL ->
+                    context.getString(R.string.prop_orientation_flip_v)
+                androidx.exifinterface.media.ExifInterface.ORIENTATION_TRANSPOSE ->
+                    context.getString(R.string.prop_orientation_transpose)
+                androidx.exifinterface.media.ExifInterface.ORIENTATION_TRANSVERSE ->
+                    context.getString(R.string.prop_orientation_transverse)
+                else -> null
+            }
+            orientationText?.let { media += PropItem(context.getString(R.string.prop_exif_orientation), it) }
+            val latLong = exif.latLong
+            if (latLong != null && latLong.size >= 2) {
+                media += PropItem(
+                    context.getString(R.string.prop_exif_gps),
+                    String.format(Locale.US, "%.6f, %.6f", latLong[0], latLong[1])
+                )
+            }
+            if (!hasResolution) {
+                val w = exif.getAttributeInt(androidx.exifinterface.media.ExifInterface.TAG_IMAGE_WIDTH, 0)
+                val h = exif.getAttributeInt(androidx.exifinterface.media.ExifInterface.TAG_IMAGE_LENGTH, 0)
+                if (w > 0 && h > 0) {
+                    media += PropItem(context.getString(R.string.prop_media_resolution), "${w}x$h")
+                    hasResolution = true
+                }
+            }
+        } catch (e: Throwable) { /* 忽略，无 EXIF 或无法解析 */ }
+    }
+
+    // ===== APK 信息（直接解析 APK 文件本身）=====
+    if (!entry.isDirectory && ext == "apk") {
+        try {
+            val pm = context.packageManager
+            @Suppress("DEPRECATION")
+            val flags = android.content.pm.PackageManager.GET_PERMISSIONS or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+                    android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                else android.content.pm.PackageManager.GET_SIGNATURES
+            val info = pm.getPackageArchiveInfo(entry.path, flags)
+            val appInfo = info?.applicationInfo
+            if (info != null && appInfo != null) {
+                apk += PropItem(context.getString(R.string.prop_apk_package), info.packageName)
+                info.versionName?.takeIf { it.isNotBlank() }?.let {
+                    apk += PropItem(context.getString(R.string.prop_apk_version_name), it)
+                }
+                @Suppress("DEPRECATION")
+                val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    info.longVersionCode
+                } else {
+                    info.versionCode.toLong()
+                }
+                apk += PropItem(context.getString(R.string.prop_apk_version_code), versionCode.toString())
+                apk += PropItem(context.getString(R.string.prop_apk_min_sdk), appInfo.minSdkVersion.toString())
+                apk += PropItem(context.getString(R.string.prop_apk_target_sdk), appInfo.targetSdkVersion.toString())
+                val permissions = info.requestedPermissions?.filter { it.isNotBlank() }
+                if (!permissions.isNullOrEmpty()) {
+                    apk += PropItem(context.getString(R.string.prop_apk_permissions), permissions.joinToString("\n"))
+                }
+                // 签名证书
+                val certBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+                } else {
+                    @Suppress("DEPRECATION")
+                    info.signatures?.firstOrNull()?.toByteArray()
+                }
+                if (certBytes != null) {
+                    try {
+                        val cert = java.security.cert.CertificateFactory.getInstance("X.509")
+                            .generateCertificate(java.io.ByteArrayInputStream(certBytes))
+                            as java.security.cert.X509Certificate
+                        apk += PropItem(context.getString(R.string.prop_apk_signer), cert.subjectDN.name)
+                        apk += PropItem(
+                            context.getString(R.string.prop_apk_cert_validity),
+                            "${Format.time(cert.notBefore.time)} ~ ${Format.time(cert.notAfter.time)}"
+                        )
+                    } catch (e: Throwable) { /* 忽略证书解析失败 */ }
+                }
+                // 支持的 ABI：读取 APK 内 lib/<abi>/ 目录
+                try {
+                    val abis = mutableSetOf<String>()
+                    val abiPattern = Regex("^lib/([^/]+)/")
+                    java.util.zip.ZipFile(entry.path).use { zip ->
+                        val entries = zip.entries()
+                        while (entries.hasMoreElements()) {
+                            abiPattern.find(entries.nextElement().name)?.let { abis += it.groupValues[1] }
+                        }
+                    }
+                    if (abis.isNotEmpty()) {
+                        apk += PropItem(context.getString(R.string.prop_apk_abis), abis.sorted().joinToString(", "))
+                    }
+                } catch (e: Throwable) { /* 忽略 */ }
+            }
+        } catch (e: Throwable) { /* 忽略，无法解析为 APK */ }
+    }
+
+    return MorePropsResult(basic, posix, dos, storage, media, apk)
+}
+
+/** 权限集合转八进制字符串（如 "0755"）。 */
+private fun permsToOctal(perms: Set<java.nio.file.attribute.PosixFilePermission>): String {
+    var r = 0
+    if (perms.contains(java.nio.file.attribute.PosixFilePermission.OWNER_READ)) r = r or 256
+    if (perms.contains(java.nio.file.attribute.PosixFilePermission.OWNER_WRITE)) r = r or 128
+    if (perms.contains(java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE)) r = r or 64
+    if (perms.contains(java.nio.file.attribute.PosixFilePermission.GROUP_READ)) r = r or 32
+    if (perms.contains(java.nio.file.attribute.PosixFilePermission.GROUP_WRITE)) r = r or 16
+    if (perms.contains(java.nio.file.attribute.PosixFilePermission.GROUP_EXECUTE)) r = r or 8
+    if (perms.contains(java.nio.file.attribute.PosixFilePermission.OTHERS_READ)) r = r or 4
+    if (perms.contains(java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE)) r = r or 2
+    if (perms.contains(java.nio.file.attribute.PosixFilePermission.OTHERS_EXECUTE)) r = r or 1
+    return "0" + r.toString(8).padStart(3, '0')
+}
+
+/** 权限集合转 rwx 字符串（如 "rwxr-xr--"）。 */
+private fun rwxString(perms: Set<java.nio.file.attribute.PosixFilePermission>): String {
+    fun bit(r: Boolean, w: Boolean, x: Boolean) =
+        (if (r) "r" else "-") + (if (w) "w" else "-") + (if (x) "x" else "-")
+    return bit(
+        perms.contains(java.nio.file.attribute.PosixFilePermission.OWNER_READ),
+        perms.contains(java.nio.file.attribute.PosixFilePermission.OWNER_WRITE),
+        perms.contains(java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE)
+    ) + bit(
+        perms.contains(java.nio.file.attribute.PosixFilePermission.GROUP_READ),
+        perms.contains(java.nio.file.attribute.PosixFilePermission.GROUP_WRITE),
+        perms.contains(java.nio.file.attribute.PosixFilePermission.GROUP_EXECUTE)
+    ) + bit(
+        perms.contains(java.nio.file.attribute.PosixFilePermission.OTHERS_READ),
+        perms.contains(java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE),
+        perms.contains(java.nio.file.attribute.PosixFilePermission.OTHERS_EXECUTE)
+    )
+}
+
+/** 毫秒时长格式化为 mm:ss 或 h:mm:ss。 */
+private fun formatDuration(ms: Long): String {
+    val totalSec = ms / 1000
+    val h = totalSec / 3600
+    val m = (totalSec % 3600) / 60
+    val s = totalSec % 60
+    return if (h > 0) String.format(java.util.Locale.getDefault(), "%d:%02d:%02d", h, m, s)
+    else String.format(java.util.Locale.getDefault(), "%d:%02d", m, s)
 }
 
 // ==================== 批量重命名 ====================
@@ -1092,17 +1697,25 @@ fun SearchSettingsDialog(
     initialOptions: com.freefile.search.SearchOptions,
     indexEnabled: Boolean,
     indexState: com.freefile.search.IndexState,
+    /** 当前列表是否已处于搜索结果状态（决定是否提供"在结果中搜索"）。 */
+    inSearchMode: Boolean = false,
     onBuildIndex: () -> Unit,
     onConfirm: (query: String, opts: com.freefile.search.SearchOptions) -> Unit,
     onDismiss: () -> Unit
 ) {
     // 基础
-    var query by remember { mutableStateOf(initialQuery.ifBlank { ".db" }) }
+    var query by remember { mutableStateOf(initialQuery) }
     var searchSubDirs by remember { mutableStateOf(initialOptions.searchDepth != 0) }
     var advanced by remember { mutableStateOf(initialOptions.advanced) }
-    // 高级
+    // 匹配规则（从高级区移到基础区，随时可用）
     var regex by remember { mutableStateOf(initialOptions.regex) }
+    var exactName by remember { mutableStateOf(initialOptions.exactName) }
     var caseSensitive by remember { mutableStateOf(initialOptions.caseSensitive) }
+    var useIndex by remember { mutableStateOf(initialOptions.useIndex) }
+    var searchInResults by remember {
+        mutableStateOf(inSearchMode && initialOptions.searchInResults)
+    }
+    // 高级
     var sizeOp by remember { mutableStateOf(initialOptions.sizeOp) }
     var sizeValue by remember { mutableStateOf(
         if (initialOptions.sizeBytes > 0) (initialOptions.sizeBytes / 1024).toString() else "512"
@@ -1111,9 +1724,14 @@ fun SearchSettingsDialog(
     var timeFrom by remember { mutableStateOf(initialOptions.timeFrom) }
     var timeTo by remember { mutableStateOf(initialOptions.timeTo) }
     var contentPattern by remember { mutableStateOf(initialOptions.contentPattern) }
-    var useIndex by remember { mutableStateOf(initialOptions.useIndex) }
     var showTimeFromPicker by remember { mutableStateOf(false) }
     var showTimeToPicker by remember { mutableStateOf(false) }
+
+    // 正则合法性校验：非法时禁用"确定"并给出提示，避免静默搜不到结果
+    val nameRegexInvalid = regex && query.isNotBlank() &&
+        runCatching { Regex(query) }.isFailure
+    val contentRegexInvalid = regex && advanced && contentPattern.isNotBlank() &&
+        runCatching { Regex(contentPattern) }.isFailure
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1125,18 +1743,44 @@ fun SearchSettingsDialog(
                     .heightIn(max = 480.dp)
                     .verticalScroll(rememberScrollState())
             ) {
-                // ---- 基础区域：文件名通配符输入框 ----
+                // ---- 基础区域：文件名匹配表达式输入框 ----
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
                     label = { Text(stringResource(R.string.search_query_label)) },
                     placeholder = { Text(stringResource(R.string.search_query_placeholder)) },
                     singleLine = true,
+                    isError = nameRegexInvalid,
+                    supportingText = {
+                        Text(
+                            when {
+                                nameRegexInvalid -> stringResource(R.string.search_regex_invalid)
+                                regex -> stringResource(R.string.search_regex_hint)
+                                else -> stringResource(R.string.search_plain_hint)
+                            },
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
 
                 // ---- 基础选项 ----
+                if (inSearchMode) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = searchInResults,
+                            onCheckedChange = { searchInResults = it }
+                        )
+                        Text(
+                            stringResource(R.string.search_in_results),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -1149,6 +1793,56 @@ fun SearchSettingsDialog(
                         stringResource(R.string.search_subdirs),
                         style = MaterialTheme.typography.bodyMedium
                     )
+                }
+                // 匹配规则：区分大小写 / 完全匹配 / 正则表达式（不再藏在高级搜索里）
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(checked = caseSensitive, onCheckedChange = { caseSensitive = it })
+                    Text(
+                        stringResource(R.string.search_case_sensitive),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Checkbox(checked = exactName, onCheckedChange = { exactName = it })
+                    Text(
+                        stringResource(R.string.search_exact_match),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(checked = regex, onCheckedChange = { regex = it })
+                    Text(
+                        stringResource(R.string.search_use_regex),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Checkbox(checked = useIndex, onCheckedChange = { useIndex = it })
+                    Text(
+                        stringResource(R.string.search_use_index),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        when {
+                            indexState is com.freefile.search.IndexState.Building ->
+                                stringResource(R.string.search_index_building)
+                            indexState is com.freefile.search.IndexState.Ready ->
+                                stringResource(R.string.search_index_ready_hint)
+                            else -> stringResource(R.string.search_index_not_ready)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (indexEnabled && indexState !is com.freefile.search.IndexState.Building) {
+                    TextButton(onClick = onBuildIndex) {
+                        Text(stringResource(R.string.search_index_build))
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1268,59 +1962,12 @@ fun SearchSettingsDialog(
                         onValueChange = { contentPattern = it },
                         label = { Text(stringResource(R.string.search_content_label)) },
                         singleLine = true,
+                        isError = contentRegexInvalid,
+                        supportingText = if (contentRegexInvalid) {
+                            { Text(stringResource(R.string.search_regex_invalid)) }
+                        } else null,
                         modifier = Modifier.fillMaxWidth()
                     )
-
-                    Spacer(Modifier.height(8.dp))
-                    // 区分大小写 + 正则表达式
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = caseSensitive,
-                            onCheckedChange = { caseSensitive = it }
-                        )
-                        Text(
-                            stringResource(R.string.search_case_sensitive),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Spacer(Modifier.width(16.dp))
-                        Checkbox(
-                            checked = regex,
-                            onCheckedChange = { regex = it }
-                        )
-                        Text(
-                            stringResource(R.string.search_use_regex),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                    // 使用索引（仅高级模式下可选；索引未就绪时提示）
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = useIndex,
-                            onCheckedChange = { useIndex = it }
-                        )
-                        Text(
-                            stringResource(R.string.search_use_index),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            when {
-                                indexState is com.freefile.search.IndexState.Building ->
-                                    stringResource(R.string.search_index_building)
-                                indexState is com.freefile.search.IndexState.Ready ->
-                                    stringResource(R.string.search_index_ready_hint)
-                                else -> stringResource(R.string.search_index_not_ready)
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
 
                     Spacer(Modifier.height(8.dp))
                     HorizontalDivider()
@@ -1341,11 +1988,6 @@ fun SearchSettingsDialog(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (indexEnabled && indexState !is com.freefile.search.IndexState.Building) {
-                        TextButton(onClick = onBuildIndex) {
-                            Text(stringResource(R.string.search_index_build))
-                        }
-                    }
                 }
             }
         },
@@ -1368,6 +2010,8 @@ fun SearchSettingsDialog(
                             advanced = advanced,
                             regex = regex,
                             caseSensitive = caseSensitive,
+                            exactName = exactName,
+                            searchInResults = inSearchMode && searchInResults,
                             sizeOp = sizeOp,
                             sizeBytes = szBytes,
                             timeFrom = timeFrom,
@@ -1377,7 +2021,7 @@ fun SearchSettingsDialog(
                         )
                     )
                 },
-                enabled = query.isNotBlank()
+                enabled = query.isNotBlank() && !nameRegexInvalid && !contentRegexInvalid
             ) { Text(stringResource(R.string.ok)) }
         },
         dismissButton = {

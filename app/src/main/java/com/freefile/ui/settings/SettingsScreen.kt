@@ -4,7 +4,10 @@ import android.content.Context
 import android.os.Build
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,16 +18,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Handyman
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.ManageSearch
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -60,6 +67,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -72,6 +81,7 @@ import com.freefile.data.settings.AppSettings
 import com.freefile.search.IndexState
 import com.freefile.search.SearchEngine
 import com.freefile.ui.dialogs.UpdateDialog
+import com.freefile.ui.theme.ThemePresets
 import com.freefile.update.UpdateManager
 import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
@@ -164,6 +174,76 @@ fun SettingsScreen(
                 subtitle = stringResource(R.string.settings_compute_sizes_desc),
                 checked = settings.computeSizes
             ) { scope.launch { AppSettings.setComputeSizes(it) } }
+            SwitchRow(
+                icon = { Icon(Icons.Rounded.Image, null, Modifier.size(22.dp)) },
+                title = stringResource(R.string.settings_thumbnails),
+                subtitle = stringResource(R.string.settings_thumbnails_desc),
+                checked = settings.thumbnails
+            ) { scope.launch { AppSettings.setThumbnails(it) } }
+
+            SectionDivider()
+
+            // ==================== 外观 ====================
+            SectionHeader(Icons.Rounded.Palette, stringResource(R.string.settings_appearance))
+
+            // 深色模式
+            Text(
+                stringResource(R.string.settings_dark_mode),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ModeChip(stringResource(R.string.settings_dark_mode_system), settings.darkMode == "system") {
+                    scope.launch { AppSettings.setDarkMode("system") }
+                }
+                ModeChip(stringResource(R.string.settings_dark_mode_light), settings.darkMode == "light") {
+                    scope.launch { AppSettings.setDarkMode("light") }
+                }
+                ModeChip(stringResource(R.string.settings_dark_mode_dark), settings.darkMode == "dark") {
+                    scope.launch { AppSettings.setDarkMode("dark") }
+                }
+            }
+
+            // 主题颜色
+            Text(
+                stringResource(R.string.settings_theme_color),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+            // 动态取色（仅 Android 12+ 可点选）
+            val dynamicEnabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ColorDot(
+                    color = MaterialTheme.colorScheme.primary,
+                    selected = settings.themeColor == "dynamic",
+                    enabled = dynamicEnabled,
+                    onClick = { scope.launch { AppSettings.setThemeColor("dynamic") } }
+                )
+                ThemePresets.forEach { preset ->
+                    ColorDot(
+                        color = preset.seedColor,
+                        selected = settings.themeColor == preset.id,
+                        enabled = true,
+                        onClick = { scope.launch { AppSettings.setThemeColor(preset.id) } }
+                    )
+                }
+            }
+            if (settings.themeColor == "dynamic" && !dynamicEnabled) {
+                Text(
+                    stringResource(R.string.settings_dynamic_color_desc),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                )
+            }
 
             SectionDivider()
 
@@ -607,4 +687,39 @@ private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
         onClick = onClick,
         label = { Text(label) }
     )
+}
+
+/** 主题颜色圆点：选中时外圈带边框与对勾。 */
+@Composable
+private fun ColorDot(
+    color: Color,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val borderColor = if (selected) MaterialTheme.colorScheme.primary
+    else MaterialTheme.colorScheme.outlineVariant
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .then(
+                if (enabled) Modifier.clickable(onClick = onClick)
+                else Modifier
+            )
+            .background(
+                color = color.copy(alpha = if (enabled) 1f else 0.3f),
+                shape = CircleShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .border(2.5.dp, borderColor, CircleShape)
+            )
+        }
+    }
 }

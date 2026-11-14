@@ -19,9 +19,13 @@ import java.util.ArrayDeque
  *
  * 基础：
  *  - [searchDepth] 搜索深度：0 = 仅当前目录；-1 = 无限递归；N(>0) = 最多递归 N 层。
- *  - [advanced] 是否启用高级搜索（AND 关系：文件名 + 大小 + 时间 + 内容）。
- *  - [regex] 文件名按正则解析；否则按通配符（* 和 ?）。
+ *  - [regex] 文件名按正则解析；否则按通配符 / 子串解析：
+ *      · 含 `*` 或 `?` → 通配符整串匹配（`*` 任意长度，`?` 单字符）
+ *      · 不含通配符 → 文件名包含关键词（子串匹配）
+ *  - [exactName] 完全匹配：文件名必须整体等于查询（正则时为整串匹配）。
  *  - [caseSensitive] 区分大小写。
+ *  - [searchInResults] 在已显示的搜索结果中继续收窄（仅当列表已处于搜索模式时生效）。
+ *  - [advanced] 是否启用高级搜索（AND 关系：文件名 + 大小 + 时间 + 内容）。
  *
  * 高级（仅当 [advanced]=true 时生效）：
  *  - [sizeOp] / [sizeBytes] 按文件大小过滤。
@@ -34,6 +38,8 @@ data class SearchOptions(
     val advanced: Boolean = false,
     val regex: Boolean = false,
     val caseSensitive: Boolean = false,
+    val exactName: Boolean = false,
+    val searchInResults: Boolean = false,
     val sizeOp: SizeOp = SizeOp.NONE,
     val sizeBytes: Long = 0,
     val timeFrom: Long = 0,
@@ -53,6 +59,19 @@ sealed class IndexState {
     object Idle : IndexState()
     data class Building(val scanned: Int) : IndexState()
     data class Ready(val total: Int) : IndexState()
+}
+
+/**
+ * 预编译文件名匹配器：一次编译，整个搜索过程复用。
+ * 避免在递归遍历中对每个文件名重复构造正则（大目录下性能差异明显）。
+ */
+class NameMatcher internal constructor(private val test: (String) -> Boolean) {
+    /** 文件名是否命中；内部异常一律视为不命中（如非法正则）。 */
+    fun matches(name: String): Boolean = try {
+        test(name)
+    } catch (_: Exception) {
+        false
+    }
 }
 
 /**
@@ -77,25 +96,59 @@ object SearchEngine {
     }
 
     /**
-     * 文件名匹配：默认按通配符（* 和 ?），勾选正则时按正则解析。
+     * 文件名匹配。
+     *
+     * 规则（三者互斥，优先正则）：
+     *  1. [SearchOptions.regex] 为 true：查询串按正则解析，默认"包含"匹配，
+     *     [SearchOptions.exactName]=true 时要求整串匹配。
+     *  2. 查询串含 `*` / `?`：按通配符整串匹配（`*` 任意长度，`?` 单字符），
+     *     其余正则特殊字符会被转义，因此 `[ ] ( ) + .` 等均按字面量处理。
+     *  3. 普通关键词：按子串"包含"匹配（默认忽略大小写）。
+     *
+     * 正则非法时返回 false（调用方应先用 [compileMatcher] 校验并提示用户）。
      */
-    fun matches(name: String, query: String, opts: SearchOptions): Boolean {
-        if (query.isEmpty()) return true
-        return when {
-            opts.regex -> try {
-                val r = if (opts.caseSensitive) Regex(query)
-                else Regex(query, RegexOption.IGNORE_CASE)
-                r.containsMatchIn(name)
-            } catch (_: Exception) { false }
-            else -> wildcardMatch(name, query, opts.caseSensitive)
+    fun matches(name: String, query: String, opts: SearchOptions): Boolean =
+        compileMatcher(query, opts)?.matches(name) ?: false
+
+    /**
+     * 预编译匹配器；正则非法时返回 null。
+     * 大目录搜索请在循环外调用一次，避免逐条编译正则。
+     */
+    fun compileMatcher(query: String, opts: SearchOptions): NameMatcher? {
+        if (query.isEmpty()) return NameMatcher { true }
+        return try {
+            when {
+                opts.regex -> {
+                    val r = if (opts.caseSensitive) Regex(query)
+                    else Regex(query, RegexOption.IGNORE_CASE)
+                    if (opts.exactName) NameMatcher { name -> r.matches(name) }
+                    else NameMatcher { name -> r.containsMatchIn(name) }
+                }
+                opts.exactName ->
+                    NameMatcher { name -> name.equals(query, ignoreCase = !opts.caseSensitive) }
+                query.contains('*') || query.contains('?') -> {
+                    val pattern = wildcardToRegex(query)
+                    val r = if (opts.caseSensitive) Regex(pattern)
+                    else Regex(pattern, RegexOption.IGNORE_CASE)
+                    NameMatcher { name -> r.matches(name) }
+                }
+                else ->
+                    NameMatcher { name -> name.contains(query, ignoreCase = !opts.caseSensitive) }
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
+    /** 查询串是否可解析（正则需要能编译）。 */
+    fun isValidQuery(query: String, opts: SearchOptions): Boolean =
+        compileMatcher(query, opts) != null
+
     /**
-     * 通配符匹配：* 匹配任意长度字符（含空），? 匹配单字符。
-     * 转换为等价正则后整串匹配。
+     * 通配符转等价正则：
+     * `*` → `.*`，`?` → `.`，其余正则特殊字符全部转义后整串匹配。
      */
-    private fun wildcardMatch(name: String, pattern: String, caseSensitive: Boolean): Boolean {
+    private fun wildcardToRegex(pattern: String): String {
         val sb = StringBuilder("^")
         for (c in pattern) {
             when (c) {
@@ -105,21 +158,33 @@ object SearchEngine {
                 else -> sb.append(c)
             }
         }
-        sb.append("$")
-        return try {
-            val r = if (caseSensitive) Regex(sb.toString())
-            else Regex(sb.toString(), RegexOption.IGNORE_CASE)
-            r.containsMatchIn(name)
-        } catch (_: Exception) { false }
+        sb.append('$')
+        return sb.toString()
     }
+
+    /** 预编译内容搜索正则（仅高级 + 正则 + 内容非空时返回；非法返回 null）。 */
+    fun compileContentRegex(opts: SearchOptions): Regex? {
+        if (!opts.advanced || opts.contentPattern.isBlank() || !opts.regex) return null
+        return try {
+            if (opts.caseSensitive) Regex(opts.contentPattern)
+            else Regex(opts.contentPattern, RegexOption.IGNORE_CASE)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** 内容搜索正则是否非法（用于界面提示）。 */
+    fun isContentPatternInvalid(opts: SearchOptions): Boolean =
+        opts.advanced && opts.contentPattern.isNotBlank() && opts.regex &&
+            compileContentRegex(opts) == null
 
     // ==================== 高级条件过滤（共享，避免重复实现） ====================
 
     /**
      * 大小 / 时间条件过滤（不含文件名与内容）。
-     * 实时搜索与索引搜索共用，避免逻辑分叉。
+     * 实时搜索、索引搜索与"在结果中搜索"共用，避免逻辑分叉。
      */
-    private fun passesMetaFilter(entry: VfsEntry, opts: SearchOptions): Boolean {
+    fun passesMetaFilter(entry: VfsEntry, opts: SearchOptions): Boolean {
         if (!opts.advanced) return true
         if (opts.sizeOp != SizeOp.NONE && !entry.isDirectory) {
             val sz = entry.size
@@ -138,6 +203,10 @@ object SearchEngine {
         return true
     }
 
+    /** 是否需要读取文件内容参与匹配。 */
+    private fun needsContent(opts: SearchOptions): Boolean =
+        opts.advanced && opts.contentPattern.isNotBlank()
+
     /**
      * 综合条目匹配（AND 关系）：文件名 + 大小 + 修改时间 + 内容。
      * 高级搜索关闭时仅匹配文件名。
@@ -147,29 +216,58 @@ object SearchEngine {
         entry: VfsEntry,
         query: String,
         opts: SearchOptions
-    ): Boolean {
-        if (!matches(entry.name, query, opts)) return false
-        if (!passesMetaFilter(entry, opts)) return false
+    ): Boolean = entryMatches(
+        entry = entry,
+        matcher = compileMatcher(query, opts),
+        opts = opts,
+        contentRegex = compileContentRegex(opts),
+        engine = engine
+    )
 
-        // 内容搜索（仅文件，限制 4MB 内文本，避免内存压力）
-        if (opts.advanced && opts.contentPattern.isNotBlank() && !entry.isDirectory) {
-            val hasContent = try {
-                engine.openInputStream(entry.path).use { input ->
-                    val raw = input.readBytes()
-                    val limit = if (raw.size > 4 * 1024 * 1024) raw.copyOf(4 * 1024 * 1024) else raw
-                    val text = String(limit, Charsets.UTF_8)
-                    if (opts.regex) {
-                        val r = if (opts.caseSensitive) Regex(opts.contentPattern)
-                        else Regex(opts.contentPattern, RegexOption.IGNORE_CASE)
-                        r.containsMatchIn(text)
-                    } else {
-                        text.contains(opts.contentPattern, ignoreCase = !opts.caseSensitive)
-                    }
+    /**
+     * 综合条目匹配（预编译版本）：[matcher] / [contentRegex] 在循环外编译一次即可。
+     * [engine] 为空时按条目路径自动选择引擎（仅在需要读内容时使用）。
+     */
+    suspend fun entryMatches(
+        entry: VfsEntry,
+        matcher: NameMatcher?,
+        opts: SearchOptions,
+        contentRegex: Regex? = null,
+        engine: FileEngine? = null
+    ): Boolean {
+        if (matcher != null && !matcher.matches(entry.name)) return false
+        if (!passesMetaFilter(entry, opts)) return false
+        if (!needsContent(opts) || entry.isDirectory) return true
+
+        // 内容搜索：流式读取至多 4MB，避免大文件一次性读入导致 OOM
+        val hasContent = try {
+            val eng = engine ?: EngineSelector.select(entry.path)
+            eng.openInputStream(entry.path).use { input ->
+                val text = readTextLimited(input, CONTENT_READ_LIMIT)
+                when {
+                    // 正则模式下必须有可用的预编译正则（非法时不命中）
+                    opts.regex -> contentRegex?.containsMatchIn(text) ?: false
+                    else -> text.contains(opts.contentPattern, ignoreCase = !opts.caseSensitive)
                 }
-            } catch (_: Exception) { false }
-            if (!hasContent) return false
+            }
+        } catch (_: Exception) {
+            false
         }
-        return true
+        return hasContent
+    }
+
+    /** 从输入流读取至多 [limit] 字节并按 UTF-8 解码。 */
+    private fun readTextLimited(input: java.io.InputStream, limit: Int): String {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var remaining = limit
+        while (remaining > 0) {
+            val n = input.read(buf, 0, minOf(buf.size, remaining))
+            if (n <= 0) break
+            out.write(buf, 0, n)
+            remaining -= n
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
     }
 
     // ==================== 实时搜索 ====================
@@ -191,6 +289,8 @@ object SearchEngine {
         isCancelled: () -> Boolean = { false },
         onProgress: (found: Int, scanned: Int) -> Unit = { _, _ -> }
     ): List<VfsEntry> = withContext(Dispatchers.IO) {
+        val matcher = compileMatcher(query, opts) ?: return@withContext emptyList()
+        val contentRegex = compileContentRegex(opts)
         val results = ArrayList<VfsEntry>()
         val engine = EngineSelector.select(root)
         data class Node(val path: String, val level: Int)
@@ -204,7 +304,7 @@ object SearchEngine {
             if (++visited > 200000) break
             val children = try { engine.list(node.path) } catch (_: Exception) { continue }
             for (c in children) {
-                if (entryMatches(engine, c, query, opts)) results.add(c)
+                if (entryMatches(c, matcher, opts, contentRegex, engine)) results.add(c)
                 // 深度控制：下一层 level+1 必须 <= searchDepth（无限时跳过判断）
                 if (c.isDirectory && (unlimited || node.level + 1 <= opts.searchDepth)) {
                     queue.add(Node(c.path, node.level + 1))
@@ -224,31 +324,45 @@ object SearchEngine {
     /**
      * 索引搜索：查库后内存过滤（文件名 + 大小 + 时间）。
      * 内容搜索无法走索引，调用方应在高级 + 内容模式下回退到 [searchLive]。
+     *
+     * @param root 限定搜索范围（包含该目录及其子目录）；为空表示不限。
+     *             索引覆盖整个存储空间，不限定会与"搜索子目录"语义不一致。
      */
     suspend fun searchIndexed(
         context: Context,
         query: String,
-        opts: SearchOptions
+        opts: SearchOptions,
+        root: String? = null
     ): List<VfsEntry> = withContext(Dispatchers.IO) {
+        val matcher = compileMatcher(query, opts) ?: return@withContext emptyList()
         val dao = FreeFileDatabase.get(context).searchIndexDao()
-        val rows: List<SearchIndexEntry> = if (opts.regex) {
-            dao.loadAll().filter { matches(it.name, query, opts) }
-        } else {
-            dao.searchFuzzy(query).filter { matches(it.name, query, opts) }
-        }
-        rows.map {
-            VfsEntry(
-                path = it.path,
-                name = it.name,
-                isDirectory = it.isDirectory,
-                size = it.size,
-                lastModified = it.lastModified,
-                isHidden = it.name.startsWith(".")
-            )
-        }.filter { entry -> passesMetaFilter(entry, opts) }
+        // LIKE 子查询只适用于"普通关键词"；正则 / 完全匹配 / 通配符 / 含 LIKE 元字符时取全量内存匹配
+        val likeUnsafe = query.any { it == '*' || it == '?' || it == '%' || it == '_' }
+        val rows: List<SearchIndexEntry> =
+            if (opts.regex || opts.exactName || likeUnsafe) dao.loadAll()
+            else dao.searchFuzzy(query)
+        val scope = root?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+        rows.filter { matcher.matches(it.name) }
+            .map {
+                VfsEntry(
+                    path = it.path,
+                    name = it.name,
+                    isDirectory = it.isDirectory,
+                    size = it.size,
+                    lastModified = it.lastModified,
+                    isHidden = it.name.startsWith(".")
+                )
+            }
+            .filter { entry ->
+                scope == null || entry.path == scope || entry.path.startsWith("$scope/")
+            }
+            .filter { entry -> passesMetaFilter(entry, opts) }
     }
 
     // ==================== 索引构建 ====================
+
+    /** 内容搜索单文件最大读取字节数（流式读取，避免 OOM）。 */
+    private const val CONTENT_READ_LIMIT = 4 * 1024 * 1024
 
     private const val INDEX_MAX_ITEMS = 500_000
     private const val INDEX_MAX_DEPTH = 20

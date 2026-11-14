@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.FileProvider
 import com.freefile.BuildConfig
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,8 @@ import java.io.IOException
  * ```
  */
 object UpdateManager {
+
+    private const val TAG = "UpdateManager"
 
     /** 阿里云 bucket 上的版本 JSON 地址。发布时替换为实际 URL。 */
     private const val VERSION_CHECK_URL =
@@ -140,17 +143,27 @@ object UpdateManager {
     @Volatile
     private var cancelRequested = false
 
-    /** 下载 APK 到应用外部下载目录，持续更新 [downloadState]。 */
+    /** 下载 APK 到应用外部下载目录，持续更新 [downloadState]。
+     *
+     * 落盘文件名由本地固定为 `FreeFile_<versionCode>.apk`，不使用服务端返回的文件名，
+     * 因此无论 GitHub 资源名为何，安装时扩展名与 MIME 都正确。
+     *
+     * 校验：字节数与 Content-Length 一致 + ZIP 魔数（PK\x03\x04），
+     * 避免把残缺内容或 HTML 错误页当作 APK 交给系统安装器。
+     */
     suspend fun downloadApk(context: Context, remote: RemoteVersion): File? {
         cancelRequested = false
         _downloadState.value = DownloadState.Connecting
         return withContext(Dispatchers.IO) {
+            val directory = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                ?: context.cacheDir
+            directory.mkdirs()
+            val target = File(directory, "FreeFile_${remote.versionCode}.apk")
             try {
-                val directory = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                    ?: context.cacheDir
-                directory.mkdirs()
-                val target = File(directory, "FreeFile_${remote.versionCode}.apk")
                 if (target.exists()) target.delete()
+
+                var downloadedBytes = 0L
+                var expectedBytes = -1L
 
                 val request = Request.Builder().url(remote.downloadUrl).build()
                 client.newCall(request).execute().use { response ->
@@ -163,8 +176,7 @@ object UpdateManager {
                             _downloadState.value = DownloadState.Failed("响应为空")
                             return@withContext null
                         }
-                    val totalBytes = body.contentLength()
-                    var downloadedBytes = 0L
+                    expectedBytes = body.contentLength()
                     var lastUpdateNanos = System.nanoTime()
                     var lastUpdateBytes = 0L
 
@@ -189,7 +201,7 @@ object UpdateManager {
                                         ((downloadedBytes - lastUpdateBytes) / elapsedSec).toLong()
                                     else 0L
                                     _downloadState.value = DownloadState.Downloading(
-                                        DownloadProgress(downloadedBytes, totalBytes, speed)
+                                        DownloadProgress(downloadedBytes, expectedBytes, speed)
                                     )
                                     lastUpdateNanos = now
                                     lastUpdateBytes = downloadedBytes
@@ -201,16 +213,47 @@ object UpdateManager {
                 }
 
                 if (!target.exists() || target.length() == 0L) {
+                    target.delete()
                     _downloadState.value = DownloadState.Failed("APK 文件为空")
+                    return@withContext null
+                }
+                // 完整性：实际字节数必须与服务端声明一致
+                if (expectedBytes > 0 && downloadedBytes != expectedBytes) {
+                    target.delete()
+                    _downloadState.value = DownloadState.Failed(
+                        "下载不完整（$downloadedBytes / $expectedBytes 字节）"
+                    )
+                    return@withContext null
+                }
+                // 有效性：APK 本质是 ZIP，首字节必须是 PK\x03\x04
+                if (!isZipApk(target)) {
+                    target.delete()
+                    _downloadState.value = DownloadState.Failed("下载内容不是有效的 APK 文件")
                     return@withContext null
                 }
                 _downloadState.value = DownloadState.Completed(target)
                 target
             } catch (e: Exception) {
+                // 异常时清除残留的半截文件，避免占空间
+                runCatching { target.delete() }
                 _downloadState.value = DownloadState.Failed(e.message ?: "下载失败")
                 null
             }
         }
+    }
+
+    /** 校验文件头是否为 ZIP 局部文件头（PK\x03\x04）。 */
+    private fun isZipApk(file: File): Boolean = try {
+        file.inputStream().use { input ->
+            val header = ByteArray(4)
+            input.read(header) == 4 &&
+                header[0] == 0x50.toByte() && // P
+                header[1] == 0x4B.toByte() && // K
+                header[2] == 0x03.toByte() &&
+                header[3] == 0x04.toByte()
+        }
+    } catch (e: Exception) {
+        false
     }
 
     /** 请求取消当前下载（下一次读循环生效）。 */
@@ -251,12 +294,9 @@ object UpdateManager {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             })
         } catch (e: Exception) {
-            // 兜底：部分系统 FileProvider 路径映射失败时直接走 file://
-            val uri = Uri.fromFile(apk)
-            context.startActivity(Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
+            // 不再回退 file://（Android 7+ 会抛 FileUriExposedException）。
+            // file_paths.xml 的 external-files-path 已覆盖下载目录，此处仅记录异常。
+            Log.e(TAG, "installApk failed", e)
         }
     }
 
