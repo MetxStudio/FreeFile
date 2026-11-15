@@ -8,7 +8,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -59,6 +58,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.freefile.ui.media.zoomPanGestures
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.C
@@ -240,9 +240,10 @@ fun VideoPage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(isInPip) {
-                    if (!isInPip) {
-                        detectTransformGestures { _, pan, zoom, _ ->
+                .then(
+                    if (isInPip) Modifier else Modifier.zoomPanGestures(
+                        scale = { videoScale },
+                        onZoomPan = { zoom, pan ->
                             val newScale = (videoScale * zoom).coerceIn(1f, 5f)
                             videoScale = newScale
                             if (newScale > 1f) {
@@ -251,8 +252,8 @@ fun VideoPage(
                                 videoOffset = androidx.compose.ui.geometry.Offset.Zero
                             }
                         }
-                    }
-                }
+                    )
+                )
                 .pointerInput(isInPip) {
                     if (!isInPip) {
                         detectTapGestures(

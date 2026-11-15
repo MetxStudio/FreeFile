@@ -294,15 +294,52 @@ class OpenWithActivity : AppCompatActivity() {
         val scope = lifecycleScope
         fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
-        fun launchMediaViewer() {
+        fun startMediaViewer(paths: List<String>, initialIndex: Int) {
             mediaLauncher.launch(
                 Intent(this, com.freefile.ui.media.MediaViewerActivity::class.java)
                     .putStringArrayListExtra(
                         com.freefile.ui.media.MediaViewerActivity.EXTRA_FILE_PATHS,
-                        ArrayList(files.map { it.path })
+                        ArrayList(paths)
                     )
-                    .putExtra(com.freefile.ui.media.MediaViewerActivity.EXTRA_INITIAL_INDEX, 0)
+                    .putExtra(
+                        com.freefile.ui.media.MediaViewerActivity.EXTRA_INITIAL_INDEX,
+                        initialIndex
+                    )
             )
+        }
+
+        /**
+         * 同目录下的媒体文件（按名称排序），用于单文件打开时构建可切换的播放列表。
+         * 远程路径（remote://）与压缩包内部路径（含 "#/") 无法直接列目录，返回空。
+         */
+        fun siblingMediaPaths(path: String): List<String> {
+            if (path.startsWith("remote://") || path.contains("#/")) return emptyList()
+            val dir = java.io.File(path).parentFile ?: return emptyList()
+            return dir.listFiles()
+                ?.filter {
+                    // 只按扩展名过滤，不对每个文件做 isFile/stat，避免大目录卡顿
+                    com.freefile.ui.media.MediaItem.isMedia(it.extension)
+                }
+                ?.sortedBy { it.name.lowercase() }
+                ?.map { it.absolutePath }
+                .orEmpty()
+        }
+
+        fun launchMediaViewer() {
+            val selected = files.map { it.path }
+            // 多选：直接用所选文件；初始页对齐用户点击的那一项
+            if (selected.size > 1) {
+                startMediaViewer(selected, selected.indexOf(first.path).coerceAtLeast(0))
+                return
+            }
+            // 单选：后台补全同目录媒体文件，否则只有 1 页、无法左右切换
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val paths = siblingMediaPaths(first.path).ifEmpty { listOf(first.path) }
+                val index = paths.indexOf(first.path).coerceAtLeast(0)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    startMediaViewer(paths, index)
+                }
+            }
         }
 
         fun launchPdfViewer() {

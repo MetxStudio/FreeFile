@@ -134,6 +134,8 @@ fun FileListContent(
     onOpen: (VfsEntry) -> Unit,
     onLongPress: (VfsEntry) -> Unit,
     onGoUp: () -> Unit,
+    /** 完成"返回上级后定位到原目录"的滚动后调用，用于清空一次性定位标记。 */
+    onScrollConsumed: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -164,8 +166,30 @@ fun FileListContent(
         !state.searchMode &&
         !isRemoteRoot
 
-    // 缩略图分页窗口：随滚动按页推进，只加载可见页与相邻页
     val parentOffset = if (showParentItem) 1 else 0
+
+    // 目录切换后复位滚动位置；若是"返回上级"，则滚动定位到刚离开的子目录。
+    // 滚动状态提升在 ViewModel 中被复用，若沿用上个目录的 firstVisibleItemIndex，
+    // 新目录条目更少时会被钳制到末尾，表现为"一进小目录就自动滚到底部"。
+    // 放在此处而非 VM：此时列表已参与布局，scrollToItem 不会因尚未布局而阻塞加载流程。
+    var scrollHandledPath by remember { mutableStateOf(state.path) }
+    LaunchedEffect(state.loading, state.path, state.entries.isNotEmpty(), state.scrollToPath) {
+        // 等本目录真正加载完成：加载期间 entries 仍是上一个目录的数据
+        if (state.loading || state.entries.isEmpty()) return@LaunchedEffect
+        val target = state.scrollToPath
+        // 同一路径只处理一次：定位标记被消费（变为 null）后不再重复滚动
+        if (target == null && scrollHandledPath == state.path) return@LaunchedEffect
+        scrollHandledPath = state.path
+        val index = target
+            ?.let { p -> state.entries.indexOfFirst { it.path.trimEnd('/') == p.trimEnd('/') } }
+            ?.takeIf { it >= 0 }
+            ?.plus(parentOffset)
+            ?: 0
+        if (state.viewMode == ViewMode.LIST) listState.scrollToItem(index) else gridState.scrollToItem(index)
+        if (target != null) onScrollConsumed()
+    }
+
+    // 缩略图分页窗口：随滚动按页推进，只加载可见页与相邻页
     val thumbPages by remember(parentOffset, state.viewMode) {
         derivedStateOf {
             val firstIndex = if (state.viewMode == ViewMode.LIST) {

@@ -134,7 +134,9 @@ class FileViewModel(
         val canBack: Boolean = false,
         val canForward: Boolean = false,
         /** 定位目标：加载完成后自动选中并滚动到此条目（用于最近文件跳转定位）。 */
-        val highlightPath: String? = null
+        val highlightPath: String? = null,
+        /** 返回上级后需要滚动定位到的条目（通常是刚离开的子目录）。 */
+        val scrollToPath: String? = null
     ) {
         val inMultiSelect: Boolean get() = selection.isNotEmpty()
     }
@@ -238,13 +240,13 @@ class FileViewModel(
 
     // ---------- 浏览 / 导航 ----------
 
-    fun open(path: String) {
+    fun open(path: String, scrollTo: String? = null) {
         val current = _ui.value.path
         if (current.isNotBlank() && current != path) {
             backStack.addLast(current)
             forwardStack.clear()
         }
-        load(path)
+        load(path, scrollTo)
     }
 
     fun openExternal(path: String) {
@@ -254,8 +256,10 @@ class FileViewModel(
 
     fun back() {
         val target = backStack.removeLastOrNull() ?: return
-        _ui.value.path.takeIf { it.isNotBlank() }?.let { forwardStack.addLast(it) }
-        load(target)
+        val from = _ui.value.path
+        if (from.isNotBlank()) forwardStack.addLast(from)
+        // 退回上一目录时定位到刚离开的那个目录
+        load(target, scrollTo = from.takeIf { it.isNotBlank() })
     }
 
     fun forward() {
@@ -264,7 +268,7 @@ class FileViewModel(
         load(target)
     }
 
-    private fun load(path: String) {
+    private fun load(path: String, scrollTo: String? = null) {
         loadJob?.cancel()
         computeJob?.cancel()
         searchJob?.cancel()
@@ -275,7 +279,8 @@ class FileViewModel(
                 path = path, searchQuery = "", searchMode = false,
                 searching = false, searchFound = 0,
                 canBack = backStack.isNotEmpty(),
-                canForward = forwardStack.isNotEmpty()
+                canForward = forwardStack.isNotEmpty(),
+                scrollToPath = scrollTo
             )
         }
         selectionAnchor = null
@@ -378,15 +383,22 @@ class FileViewModel(
 
     fun openParent() {
         val p = _ui.value.path
-        if (p.startsWith("remote://")) {
+        val parent = if (p.startsWith("remote://")) {
             // remote://<id>/sub → 逐级回退；位置根无上级
             val rest = p.removePrefix("remote://").trimEnd('/')
             if (!rest.contains('/')) return
-            open("remote://" + rest.substringBeforeLast('/') + "/")
+            "remote://" + rest.substringBeforeLast('/') + "/"
         } else {
-            val parent = p.trimEnd('/').substringBeforeLast('/')
-            open(parent.ifEmpty { "/" })
+            val up = p.trimEnd('/').substringBeforeLast('/')
+            up.ifEmpty { "/" }
         }
+        // 回到父目录后滚动定位到刚离开的子目录
+        open(parent, scrollTo = p)
+    }
+
+    /** 列表完成滚动定位后调用，清空一次性定位标记。 */
+    fun consumeScrollTo() {
+        _ui.update { if (it.scrollToPath == null) it else it.copy(scrollToPath = null) }
     }
 
     // ---------- 排序 / 视图 ----------

@@ -90,13 +90,12 @@ class MediaViewerActivity : AppCompatActivity() {
             registerReceiver(pipReceiver, IntentFilter(ACTION_PIP_CONTROL))
         }
 
-        val items = paths.map { MediaItem.fromPath(it) }
         val deletedPaths = java.util.ArrayList<String>()
 
         setContent {
             FreeFileTheme {
                 MediaViewerScreen(
-                    items = items,
+                    paths = paths,
                     initialIndex = initialIndex,
                     isInPip = isInPip,
                     onBack = { finishWithResult(deletedPaths) },

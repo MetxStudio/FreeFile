@@ -1,7 +1,6 @@
 package com.freefile.ui.media.image
 
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +37,7 @@ import coil.compose.SubcomposeAsyncImage
 import com.freefile.R
 import com.freefile.ui.media.MediaActionRowHeight
 import com.freefile.ui.media.MediaItem
+import com.freefile.ui.media.zoomPanGestures
 
 /**
  * 图片页：Coil 加载（全局 ImageLoader 支持 GIF / 动态 WebP）。
@@ -75,8 +75,9 @@ fun ImagePage(
                         translationY = offsetY,
                         rotationZ = rotation
                     )
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
+                    .zoomPanGestures(
+                        scale = { scale },
+                        onZoomPan = { zoom, pan ->
                             scale = (scale * zoom).coerceIn(1f, 5f)
                             if (scale > 1f) {
                                 offsetX += pan.x
@@ -86,7 +87,7 @@ fun ImagePage(
                                 offsetY = 0f
                             }
                         }
-                    }
+                    )
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onTap = { onTap() },

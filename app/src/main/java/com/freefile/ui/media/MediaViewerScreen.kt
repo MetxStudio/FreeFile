@@ -1,5 +1,6 @@
 package com.freefile.ui.media
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -56,6 +57,7 @@ import com.freefile.R
 import com.freefile.ui.media.audio.AudioPage
 import com.freefile.ui.media.image.ImagePage
 import com.freefile.ui.media.video.VideoPage
+import java.io.File
 import kotlinx.coroutines.launch
 
 /** 底部操作栏固定高度：视频控制条/音频内容据此上移避让，保证不重叠。 */
@@ -70,7 +72,7 @@ val MediaActionRowHeight = 84.dp
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MediaViewerScreen(
-    items: List<MediaItem>,
+    paths: List<String>,
     initialIndex: Int = 0,
     isInPip: Boolean = false,
     onBack: () -> Unit,
@@ -84,11 +86,12 @@ fun MediaViewerScreen(
     onEnterPip: () -> Unit = {},
     pipBridge: PipPlaybackBridge? = null
 ) {
-    // 可变列表：删除后实时更新
-    var itemList by remember { mutableStateOf(items.toMutableList()) }
+    // 只持有路径，MediaItem 按页懒构建：
+    // 大目录（上千张图片）不必一次性对所有文件做元数据查询，打开速度不受目录规模影响
+    val pathList = paths
     val pagerState = rememberPagerState(
         initialPage = initialIndex,
-        pageCount = { itemList.size }
+        pageCount = { pathList.size }
     )
     var currentIndex by remember { mutableIntStateOf(initialIndex) }
     val scope = rememberCoroutineScope()
@@ -103,22 +106,25 @@ fun MediaViewerScreen(
         controlsVisible = true
     }
 
-    val current = itemList.getOrNull(currentIndex)
+    // 仅解析当前页的元数据（标题/大小/类型）
+    val current = remember(currentIndex, pathList) {
+        pathList.getOrNull(currentIndex)?.let { MediaItem.fromPath(it) }
+    }
 
     // 通知 Activity 当前媒体类型（用于 Home 键判断是否进入 PiP）
     LaunchedEffect(current?.type) {
         current?.let { onCurrentTypeChanged(it.type) }
     }
 
-    // 相邻图片预加载（仅预解码相邻 ±1，降低切换白屏）
-    LaunchedEffect(currentIndex, itemList) {
+    // 相邻图片预加载（仅 ±1，且用扩展名判断类型，不触发 stat）
+    LaunchedEffect(currentIndex, pathList) {
         listOf(currentIndex - 1, currentIndex + 1)
-            .filter { it in itemList.indices && itemList[it].type == MediaType.IMAGE }
-            .forEach { idx ->
-                val request = ImageRequest.Builder(context)
-                    .data(itemList[idx].uri)
-                    .build()
-                context.imageLoader.enqueue(request)
+            .mapNotNull { pathList.getOrNull(it) }
+            .filter { MediaItem.typeOf(File(it).extension) == MediaType.IMAGE }
+            .forEach { path ->
+                context.imageLoader.enqueue(
+                    ImageRequest.Builder(context).data(Uri.fromFile(File(path))).build()
+                )
             }
     }
 
@@ -138,7 +144,9 @@ fun MediaViewerScreen(
             state = pagerState,
             modifier = Modifier.fillMaxSize()
         ) { page ->
-            val item = itemList[page]
+            // 每页进入组合时才解析对应文件，滚走即释放
+            val pagePath = pathList[page]
+            val item = remember(pagePath) { MediaItem.fromPath(pagePath) }
             when (item.type) {
                 MediaType.IMAGE -> ImagePage(
                     item = item,
@@ -161,7 +169,7 @@ fun MediaViewerScreen(
                         if (page > 0) scope.launch { pagerState.animateScrollToPage(page - 1) }
                     },
                     onNext = {
-                        if (page < itemList.size - 1) scope.launch { pagerState.animateScrollToPage(page + 1) }
+                        if (page < pathList.size - 1) scope.launch { pagerState.animateScrollToPage(page + 1) }
                     },
                     onTap = { controlsVisible = !controlsVisible }
                 )
@@ -205,7 +213,7 @@ fun MediaViewerScreen(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${currentIndex + 1}/${itemList.size}",
+                    text = "${currentIndex + 1}/${pathList.size}",
                     color = Color.White,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(end = 8.dp)
