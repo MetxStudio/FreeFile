@@ -77,6 +77,18 @@ object FileTypes {
 }
 
 /**
+ * 列表/网格滚动位置快照（首个可见项索引 + 像素偏移）。
+ * 双窗格左右交换前记录，交换后在新目录加载完成时恢复，避免跳回顶部。
+ */
+data class ScrollSnapshot(
+    val path: String = "",
+    val listIndex: Int = 0,
+    val listOffset: Int = 0,
+    val gridIndex: Int = 0,
+    val gridOffset: Int = 0
+)
+
+/**
  * 全局文件剪贴板：复制/剪切暂存，粘贴到目标目录。
  */
 object FileClipboard {
@@ -136,7 +148,9 @@ class FileViewModel(
         /** 定位目标：加载完成后自动选中并滚动到此条目（用于最近文件跳转定位）。 */
         val highlightPath: String? = null,
         /** 返回上级后需要滚动定位到的条目（通常是刚离开的子目录）。 */
-        val scrollToPath: String? = null
+        val scrollToPath: String? = null,
+        /** 双窗格交换后的一次性滚动恢复目标；由新的目录加载完成后消费（load 会清空）。 */
+        val scrollRestore: ScrollSnapshot? = null
     ) {
         val inMultiSelect: Boolean get() = selection.isNotEmpty()
     }
@@ -280,7 +294,9 @@ class FileViewModel(
                 searching = false, searchFound = 0,
                 canBack = backStack.isNotEmpty(),
                 canForward = forwardStack.isNotEmpty(),
-                scrollToPath = scrollTo
+                scrollToPath = scrollTo,
+                // 新的目录加载会作废旧的一次性滚动恢复，避免残留标记一直抑制"复位到顶部"
+                scrollRestore = null
             )
         }
         selectionAnchor = null
@@ -399,6 +415,28 @@ class FileViewModel(
     /** 列表完成滚动定位后调用，清空一次性定位标记。 */
     fun consumeScrollTo() {
         _ui.update { if (it.scrollToPath == null) it else it.copy(scrollToPath = null) }
+    }
+
+    /** 记录当前滚动位置（列表/网格的首个可见项与偏移），供双窗格交换后恢复。 */
+    fun scrollSnapshot(): ScrollSnapshot = ScrollSnapshot(
+        path = _ui.value.path,
+        listIndex = listState.firstVisibleItemIndex,
+        listOffset = listState.firstVisibleItemScrollOffset,
+        gridIndex = gridState.firstVisibleItemIndex,
+        gridOffset = gridState.firstVisibleItemScrollOffset
+    )
+
+    /**
+     * 登记双窗格交换后的滚动恢复位置，等待 [targetPath] 加载完成、列表完成布局后由
+     * FileListContent 恢复。必须在 [openExternal]/[open] 之后调用：加载会清空旧标记。
+     */
+    fun requestScrollRestore(targetPath: String, snapshot: ScrollSnapshot) {
+        _ui.update { it.copy(scrollRestore = snapshot.copy(path = targetPath)) }
+    }
+
+    /** 滚动位置恢复完成，清空一次性标记。 */
+    fun consumeScrollRestore() {
+        _ui.update { if (it.scrollRestore == null) it else it.copy(scrollRestore = null) }
     }
 
     // ---------- 排序 / 视图 ----------

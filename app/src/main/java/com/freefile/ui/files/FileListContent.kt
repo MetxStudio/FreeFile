@@ -1,5 +1,6 @@
 package com.freefile.ui.files
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -27,10 +28,8 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Image
@@ -46,7 +45,6 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,22 +55,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -89,6 +90,15 @@ private const val ThumbPageSize = 24
 /** 缩略图解码尺寸（px）：列表项小、网格项大，避免按原图解码。 */
 private const val ThumbListSize = 96
 private const val ThumbGridSize = 240
+
+/** 紧凑列表规格：行高 52dp，缩略图 40dp，图标 24dp。 */
+private val CompactRowHeight = 52.dp
+private val CompactThumbSize = 40.dp
+private val CompactIconSize = 24.dp
+
+/** 浅色主题下的标题/副标题色；深色主题回退到主题色保证可读。 */
+private val LightTitleColor = Color(0xFF333333)
+private val LightSubtitleColor = Color(0xFF999999)
 
 /** 该条目能否生成缩略图：图片/视频，且为可本地直接解码的路径。 */
 private fun canThumbnail(entry: VfsEntry): Boolean =
@@ -136,6 +146,8 @@ fun FileListContent(
     onGoUp: () -> Unit,
     /** 完成"返回上级后定位到原目录"的滚动后调用，用于清空一次性定位标记。 */
     onScrollConsumed: () -> Unit = {},
+    /** 完成双窗格交换后的滚动位置恢复后调用，用于清空一次性恢复标记。 */
+    onScrollRestoreConsumed: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -173,9 +185,37 @@ fun FileListContent(
     // 新目录条目更少时会被钳制到末尾，表现为"一进小目录就自动滚到底部"。
     // 放在此处而非 VM：此时列表已参与布局，scrollToItem 不会因尚未布局而阻塞加载流程。
     var scrollHandledPath by remember { mutableStateOf(state.path) }
-    LaunchedEffect(state.loading, state.path, state.entries.isNotEmpty(), state.scrollToPath) {
+    LaunchedEffect(
+        state.loading, state.path, state.entries.isNotEmpty(),
+        state.scrollToPath, state.scrollRestore
+    ) {
         // 等本目录真正加载完成：加载期间 entries 仍是上一个目录的数据
-        if (state.loading || state.entries.isEmpty()) return@LaunchedEffect
+        if (state.loading) return@LaunchedEffect
+        // 双窗格交换后的位置恢复优先：此时新目录已加载，等一帧让列表按新条目完成布局，
+        // 再按快照恢复，避免用旧布局的滚动位置被重新钳制而"跳回顶部"。
+        val restore = state.scrollRestore
+        if (restore != null) {
+            scrollHandledPath = state.path
+            withFrameNanos { }
+            if (state.entries.isNotEmpty()) {
+                // 条目数可能变化（如 ".." 是否存在），索引按当前列表钳制，偏移超出由列表自行收敛
+                val maxIndex = state.entries.size + parentOffset - 1
+                if (state.viewMode == ViewMode.LIST) {
+                    listState.scrollToItem(
+                        restore.listIndex.coerceIn(0, maxIndex),
+                        restore.listOffset
+                    )
+                } else {
+                    gridState.scrollToItem(
+                        restore.gridIndex.coerceIn(0, maxIndex),
+                        restore.gridOffset
+                    )
+                }
+            }
+            onScrollRestoreConsumed()
+            return@LaunchedEffect
+        }
+        if (state.entries.isEmpty()) return@LaunchedEffect
         val target = state.scrollToPath
         // 同一路径只处理一次：定位标记被消费（变为 null）后不再重复滚动
         if (target == null && scrollHandledPath == state.path) return@LaunchedEffect
@@ -383,117 +423,6 @@ private fun SearchProgressBar(found: Int, searching: Boolean, modifier: Modifier
     }
 }
 
-/**
- * 窗格底部滚动进度条：可拖动，也可输入序号跳转到第 n 项。
- *
- * 状态绑定到传入的 [LazyListState] / [LazyGridState]，即所属窗格自己的列表。
- */
-@Composable
-fun PaneProgressBar(
-    listState: LazyListState,
-    gridState: LazyGridState,
-    isList: Boolean,
-    totalItems: Int,
-    modifier: Modifier = Modifier
-) {
-    if (totalItems <= 0) return
-    val scope = rememberCoroutineScope()
-    val firstIndex = if (isList) listState.firstVisibleItemIndex else gridState.firstVisibleItemIndex
-    val visibleCount = if (isList) listState.layoutInfo.visibleItemsInfo.size
-    else gridState.layoutInfo.visibleItemsInfo.size
-    val maxStart = (totalItems - visibleCount).coerceAtLeast(0)
-    val scrollable = maxStart > 0
-
-    var dragging by remember { mutableStateOf(false) }
-    var dragValue by remember { mutableStateOf(0f) }
-    var input by remember { mutableStateOf("") }
-    var lastTarget by remember { mutableStateOf(-1) }
-
-    fun scrollToIndex(idx: Int, throttle: Boolean = false) {
-        val target = idx.coerceIn(0, (totalItems - 1).coerceAtLeast(0))
-        // 拖动过程中同一目标不重复触发，避免产生大量协程
-        if (throttle && target == lastTarget) return
-        lastTarget = target
-        scope.launch {
-            if (isList) listState.scrollToItem(target) else gridState.scrollToItem(target)
-        }
-    }
-
-    // 拖动时使用本地值，避免与列表自身滚动状态互相覆盖
-    val sliderValue = if (dragging) dragValue
-    else firstIndex.toFloat().coerceIn(0f, maxStart.toFloat())
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            "${(firstIndex + 1).coerceAtMost(totalItems)}/$totalItems",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1
-        )
-        Slider(
-            value = sliderValue,
-            onValueChange = { v ->
-                dragging = true
-                dragValue = v
-                scrollToIndex(v.toInt(), throttle = true)
-            },
-            onValueChangeFinished = {
-                dragging = false
-                lastTarget = -1
-            },
-            valueRange = 0f..maxStart.toFloat().coerceAtLeast(1f),
-            enabled = scrollable,
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 6.dp)
-        )
-        // 序号输入：输入后按键盘"前往"跳转到第 n 项
-        BasicTextField(
-            value = input,
-            onValueChange = { s -> input = s.filter { it.isDigit() }.take(9) },
-            singleLine = true,
-            textStyle = MaterialTheme.typography.labelMedium.copy(
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center
-            ),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Number,
-                imeAction = ImeAction.Go
-            ),
-            keyboardActions = KeyboardActions(onGo = {
-                input.toIntOrNull()?.let { scrollToIndex(it - 1) }
-                input = ""
-            }),
-            modifier = Modifier
-                .width(52.dp)
-                .height(30.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .padding(horizontal = 4.dp),
-            decorationBox = { inner ->
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (input.isEmpty()) {
-                        Text(
-                            "n",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    inner()
-                }
-            }
-        )
-    }
-}
-
 /** ".." 上级条目（列表样式）。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -501,27 +430,27 @@ private fun ParentRow(onGoUp: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .height(CompactRowHeight)
             .combinedClickable(onClick = onGoUp)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             Icons.Rounded.ArrowUpward,
             contentDescription = stringResource(R.string.go_up),
             tint = MaterialTheme.colorScheme.tertiary,
-            modifier = Modifier.size(38.dp)
+            modifier = Modifier.size(CompactIconSize)
         )
-        Spacer(Modifier.size(12.dp))
+        Spacer(Modifier.width(12.dp))
         Text(
             "..",
-            style = MaterialTheme.typography.bodyLarge,
+            style = TextStyle(fontSize = 14.sp),
             color = MaterialTheme.colorScheme.tertiary
         )
         Spacer(Modifier.weight(1f))
         Text(
             stringResource(R.string.go_up),
-            style = MaterialTheme.typography.labelSmall,
+            style = TextStyle(fontSize = 11.sp),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
@@ -536,7 +465,7 @@ private fun ParentGridCell(onGoUp: () -> Unit) {
             .padding(2.dp)
             .clip(RoundedCornerShape(12.dp))
             .combinedClickable(onClick = onGoUp)
-            .padding(8.dp),
+            .padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
@@ -575,24 +504,30 @@ private fun EntryThumbnail(
 ) {
     val icon = remember(entry.path) { entryIcon(entry) }
     if (!thumbnail) {
-        if (entry.isDirectory) {
-            // 文件夹：主题色底 + 居中白色文件夹图形
-            Box(
-                modifier = modifier.background(MaterialTheme.colorScheme.primary),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Folder,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.fillMaxSize(0.58f)
-                )
+        // APK：解析并显示应用自身图标；解析失败时回退为 Android 类型图标
+        if (!entry.isDirectory && FileTypes.categoryOf(entry) == FileTypes.APK) {
+            val appIcon = rememberApkAppIcon(entry)
+            if (appIcon != null) {
+                Box(modifier = modifier, contentAlignment = Alignment.Center) {
+                    Image(
+                        bitmap = appIcon,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(iconSize)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                }
+                return
             }
-        } else {
+        }
+        // 文件夹：24dp 单色线框图标，无背景色块；文件：类型图标，均垂直居中
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Icon(
-                imageVector = icon,
+                imageVector = if (entry.isDirectory) Icons.Outlined.Folder else icon,
                 contentDescription = null,
-                tint = entryIconTint(entry),
+                tint = if (entry.isDirectory) MaterialTheme.colorScheme.primary
+                else entryIconTint(entry),
                 modifier = Modifier.size(iconSize)
             )
         }
@@ -640,11 +575,19 @@ private fun FileRow(
             else -> Format.time(entry.lastModified)
         }
     }
+    // 深色主题下 #333333/#999999 不可读，回退到主题前景色
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val titleColor = when {
+        entry.isHidden -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+        dark -> MaterialTheme.colorScheme.onSurface
+        else -> LightTitleColor
+    }
+    val subtitleColor = if (dark) MaterialTheme.colorScheme.onSurfaceVariant else LightSubtitleColor
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .height(CompactRowHeight)
             .background(
                 if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
                 else Color.Transparent
@@ -653,35 +596,38 @@ private fun FileRow(
                 onClick = { onOpen(entry) },
                 onLongClick = { onLongPress(entry) }
             )
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         EntryThumbnail(
             entry = entry,
             thumbnail = thumbnail,
             sizePx = ThumbListSize,
-            iconSize = 38.dp,
+            iconSize = CompactIconSize,
             modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .size(CompactThumbSize)
+                .clip(RoundedCornerShape(3.dp))
         )
-        Spacer(Modifier.size(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            // 长文件名：去掉省略号，允许手指左右滑动查看完整名称
+        Spacer(Modifier.width(12.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.Center
+        ) {
             Text(
                 text = entry.name,
                 maxLines = 1,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (entry.isHidden) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.horizontalScroll(rememberScrollState())
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = titleColor
+                )
             )
             Text(
                 text = subtitle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = TextStyle(fontSize = 11.sp, color = subtitleColor)
             )
         }
         if (selected) {
@@ -691,7 +637,7 @@ private fun FileRow(
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
                     .padding(start = 8.dp)
-                    .size(22.dp)
+                    .size(18.dp)
             )
         }
     }
@@ -723,7 +669,7 @@ private fun FileGridCell(
                 onClick = { onOpen(entry) },
                 onLongClick = { onLongPress(entry) }
             )
-            .padding(8.dp),
+            .padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
@@ -736,7 +682,7 @@ private fun FileGridCell(
                 entry = entry,
                 thumbnail = thumbnail,
                 sizePx = ThumbGridSize,
-                iconSize = 44.dp,
+                iconSize = CompactThumbSize,
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(RoundedCornerShape(8.dp))
@@ -745,8 +691,7 @@ private fun FileGridCell(
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,
                     contentDescription = null,
-                    // 文件夹图标为白色图形 + 主题色底，选中标记用白色保证可见
-                    tint = if (entry.isDirectory) Color.White else MaterialTheme.colorScheme.primary,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .size(20.dp)

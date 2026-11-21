@@ -106,6 +106,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -118,9 +119,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.freefile.FreeFileApp
 import com.freefile.R
@@ -142,7 +146,7 @@ import com.freefile.operations.TransferManager
 import com.freefile.search.IndexState
 import com.freefile.search.SearchEngine
 import com.freefile.ui.core.DualPaneLayout
-import com.freefile.ui.core.Breadcrumb
+import com.freefile.ui.core.PaneNavBar
 import com.freefile.ui.core.FilePane
 import com.freefile.ui.dialogs.BatchRenameDialog
 import com.freefile.ui.dialogs.ConfirmDeleteDialog
@@ -161,11 +165,12 @@ import com.freefile.ui.dialogs.UpdateDialog
 import com.freefile.tools.unzip.CompressionEngine
 import com.freefile.update.UpdateManager
 import com.freefile.ui.files.FileClipboard
+import com.freefile.ui.files.FileInfoSheet
+import com.freefile.ui.files.FileSelectionBar
 import com.freefile.ui.files.FilterMode
 import com.freefile.ui.files.FileTypes
 import com.freefile.ui.files.FileViewModel
-import com.freefile.ui.files.PaneProgressBar
-import com.freefile.ui.files.ViewMode
+import com.freefile.ui.files.GlobalActionsMenu
 import com.freefile.ui.network.AddNetworkDialog
 import com.freefile.ui.tabs.Pane
 import com.freefile.ui.tabs.TabManager
@@ -246,6 +251,10 @@ fun MainScreen() {
     var showJump by remember { mutableStateOf(false) }
     // 多选操作面板（需求 4：操作按钮触发，含分享/系统打开/内置模块/文件操作）
     var showActionSheet by remember { mutableStateOf(false) }
+    // 顶栏「更多」全局菜单
+    var showGlobalMenu by remember { mutableStateOf(false) }
+    // 文件信息底部弹窗（完整文件名 + 可复制）
+    var fileInfoEntry by remember { mutableStateOf<VfsEntry?>(null) }
     // 打开方式 Activity 结果回传：仅「解压此压缩包」回传路径，触发 PendingAction.Extract
     val openWithLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -353,13 +362,42 @@ fun MainScreen() {
         )
     }
 
+    /**
+     * 刷新权限快照；首次进入前台或本次从"未授予"变为"已授予"时重载两个窗格。
+     * Android 11+ 未授予「所有文件访问」时，File.listFiles() 会过滤掉普通文件，
+     * 只返回可访问目录，表现为首次进入只看到文件夹、看不到文件。
+     */
+    var permissionCheckedOnce by remember { mutableStateOf(false) }
+    suspend fun refreshPermissionAndPanes() {
+        val wasGranted = permissionManager.snapshot.value.storageGranted
+        permissionManager.refresh()
+        val granted = permissionManager.snapshot.value.storageGranted
+        val firstCheck = !permissionCheckedOnce
+        permissionCheckedOnce = true
+        if ((!wasGranted && granted) || (firstCheck && granted)) {
+            EngineSelector.invalidateCache()
+            leftVm.refresh()
+            rightVm.refresh()
+        }
+    }
+
     val permSnapshot by permissionManager.snapshot.collectAsState()
     val storageSettingLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { scope.launch { permissionManager.refresh() } }
+    ) { scope.launch { refreshPermissionAndPanes() } }
 
-    // 权限快照刷新
-    LaunchedEffect(Unit) { permissionManager.refresh() }
+    // 权限快照刷新：首次进入 + 每次回到前台（从系统授权页/设置页返回）都重新读取，
+    // 避免只在初始化时读一次导致横幅仍显示"尚未授予"。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scope.launch { refreshPermissionAndPanes() }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // VM 消息 → Snackbar
     LaunchedEffect(Unit) {
@@ -402,15 +440,8 @@ fun MainScreen() {
     val activeVm = if (activePane == Pane.LEFT) leftVm else rightVm
     val otherVm = if (activePane == Pane.LEFT) rightVm else leftVm
     val activeUi by activeVm.ui.collectAsState()
-    // 全页面底部滚动进度条：条目总数（含 ".."），跟随当前活动窗格
-    val progressIsRemoteRoot = activeUi.path.startsWith("remote://") &&
-        !activeUi.path.removePrefix("remote://").trimEnd('/').contains('/')
-    val progressShowParent = activeUi.path.isNotBlank() &&
-        activeUi.path.trimEnd('/') != "" &&
-        activeUi.path != "/" &&
-        !activeUi.searchMode &&
-        !progressIsRemoteRoot
-    val progressTotalItems = activeUi.entries.size + if (progressShowParent) 1 else 0
+    // 全局剪贴板状态：决定「更多」菜单中是否显示粘贴入口
+    val clip by FileClipboard.clip.collectAsState()
     val copyLabel = stringResource(R.string.copy)
     val moveLabel = stringResource(R.string.sel_move)
 
@@ -627,9 +658,19 @@ fun MainScreen() {
                         }
                         // 整体交换左右窗格（含全部标签页）
                         IconButton(onClick = {
+                            // 交换前记录两窗格各自的滚动位置（首个可见项 + 偏移），
+                            // 交换后目录会异步重新加载，待加载完成再恢复，避免跳回顶部。
+                            val leftScroll = leftVm.scrollSnapshot()
+                            val rightScroll = rightVm.scrollSnapshot()
                             tabManager.swapPanes()
-                            tabManager.currentTab(Pane.LEFT)?.path?.let { leftVm.openExternal(it) }
-                            tabManager.currentTab(Pane.RIGHT)?.path?.let { rightVm.openExternal(it) }
+                            val leftPath = tabManager.currentTab(Pane.LEFT)?.path
+                            val rightPath = tabManager.currentTab(Pane.RIGHT)?.path
+                            // 先触发新目录加载（load 会清空旧的恢复标记），再登记恢复请求
+                            if (leftPath != null) leftVm.openExternal(leftPath)
+                            if (rightPath != null) rightVm.openExternal(rightPath)
+                            // 滚动位置绑定窗格实例：左窗格恢复自己的快照，右窗格同理
+                            if (leftPath != null) leftVm.requestScrollRestore(leftPath, leftScroll)
+                            if (rightPath != null) rightVm.requestScrollRestore(rightPath, rightScroll)
                             activePane = if (activePane == Pane.LEFT) Pane.RIGHT else Pane.LEFT
                         }) {
                             Icon(Icons.Rounded.SwapHoriz, contentDescription = stringResource(R.string.swap_panes))
@@ -637,6 +678,49 @@ fun MainScreen() {
                         // 标签页抽屉
                         IconButton(onClick = { scope.launch { rightDrawerState.open() } }) {
                             Icon(Icons.Rounded.Tab, contentDescription = stringResource(R.string.tabs))
+                        }
+                        // 更多：全局操作菜单（新建/书签/复制路径/粘贴/搜索/过滤/排序/视图/刷新/跳转）
+                        Box {
+                            IconButton(onClick = { showGlobalMenu = true }) {
+                                Icon(
+                                    Icons.Rounded.MoreVert,
+                                    contentDescription = stringResource(R.string.more)
+                                )
+                            }
+                            GlobalActionsMenu(
+                                expanded = showGlobalMenu,
+                                onDismiss = { showGlobalMenu = false },
+                                ui = activeUi,
+                                vm = activeVm,
+                                canPaste = clip != null,
+                                showExtract = ArchiveEngine.isArchivePath(activeUi.path),
+                                onNewFile = { pending = PendingAction.NewNode(false, activeVm) },
+                                onNewFolder = { pending = PendingAction.NewNode(true, activeVm) },
+                                onCopyPath = {
+                                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                        as android.content.ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        android.content.ClipData.newPlainText("path", activeUi.path)
+                                    )
+                                    toast(context.getString(R.string.path_copied, activeUi.path))
+                                },
+                                onPaste = {
+                                    if (!activeVm.pasteFromClipboard(onStarted = { })) {
+                                        toast(context.getString(R.string.msg_clip_empty))
+                                    }
+                                },
+                                onSearch = { showSearchDialog = true },
+                                onFilter = {
+                                    showFilter = !showFilter
+                                    if (showFilter) showSearch = false
+                                },
+                                onJump = { showJump = true },
+                                onExtract = {
+                                    if (ArchiveEngine.isArchivePath(activeUi.path)) {
+                                        pending = PendingAction.Extract(listOf(activeUi.path))
+                                    }
+                                }
+                            )
                         }
                     }
                 )
@@ -664,125 +748,55 @@ fun MainScreen() {
                             FilterBar(vm = activeVm, onClose = { showFilter = false })
                         }
 
-                        // 多选操作行（需求 4：五按钮 - 全选/反选/区间选择/取消/操作）
+                        // 多选上下文操作栏：仅在选中文件后出现（未选中不占空间）
                         if (activeUi.inMultiSelect) {
-                            SelectionBar(
+                            val entries = activeVm.selectedEntries()
+                            FileSelectionBar(
                                 count = activeUi.selection.size,
                                 single = activeUi.selection.size == 1,
-                                hasAnchor = activeVm.hasSelectionAnchor(),
                                 onCopy = {
-                                    val entries = activeVm.selectedEntries()
                                     if (entries.isNotEmpty()) {
                                         activeVm.copyToClipboard(entries)
                                         toast(context.getString(R.string.msg_copied_to_clip, entries.size))
                                     }
                                 },
                                 onCut = {
-                                    val entries = activeVm.selectedEntries()
                                     if (entries.isNotEmpty()) {
                                         activeVm.cutToClipboard(entries)
                                         toast(context.getString(R.string.msg_cut_to_clip, entries.size))
                                     }
                                 },
                                 onDelete = {
-                                    val entries = activeVm.selectedEntries()
-                                    if (entries.isNotEmpty()) pending = PendingAction.Delete(entries, activeVm)
-                                },
-                                onRename = {
-                                    val entries = activeVm.selectedEntries()
-                                    if (entries.size == 1) pending = PendingAction.Rename(entries.first(), activeVm)
-                                },
-                                onBatch = {
-                                    val entries = activeVm.selectedEntries()
-                                    if (entries.isNotEmpty()) pending = PendingAction.BatchRename(entries, activeVm)
-                                },
-                                onProperties = {
-                                    val entries = activeVm.selectedEntries()
-                                    if (entries.size == 1) pending = PendingAction.Properties(entries.first())
-                                },
-                                onSelectAll = { activeVm.selectAll() },
-                                onInvert = { activeVm.invertSelection() },
-                                onRangeSelect = { activeVm.enableRangeAnchor() },
-                                onClear = { activeVm.clearSelection() },
-                                onAction = { showActionSheet = true }
-                            )
-                        } else {
-                            // 统一主操作栏（需求 1：一套，控制权随活动窗格）
-                            val clip by FileClipboard.clip.collectAsState()
-                            MainActionBar(
-                                vm = activeVm,
-                                canPaste = clip != null,
-                                searchActive = showSearch,
-                                filterActive = showFilter,
-                                onToggleSearch = {
-                                    // 点击搜索打开搜索设置 Dialog
-                                    showSearchDialog = true
-                                },
-                                onToggleFilter = {
-                                    showFilter = !showFilter
-                                    if (showFilter) showSearch = false
-                                },
-                                onJump = { showJump = true },
-                                onNew = { pending = PendingAction.NewNode(null, activeVm) },
-                                onCopy = {
-                                    val entries = activeVm.selectedEntries()
-                                    if (entries.isNotEmpty()) {
-                                        activeVm.copyToClipboard(entries)
-                                        toast(context.getString(R.string.msg_copied_to_clip, entries.size))
-                                    } else toast(context.getString(R.string.range_select_hint))
-                                },
-                                onCut = {
-                                    val entries = activeVm.selectedEntries()
-                                    if (entries.isNotEmpty()) {
-                                        activeVm.cutToClipboard(entries)
-                                        toast(context.getString(R.string.msg_cut_to_clip, entries.size))
-                                    } else toast(context.getString(R.string.range_select_hint))
-                                },
-                                onPaste = {
-                                    if (!activeVm.pasteFromClipboard(onStarted = { })) {
-                                        toast(context.getString(R.string.msg_clip_empty))
-                                    }
-                                },
-                                onDelete = {
-                                    val entries = activeVm.selectedEntries()
                                     if (entries.isNotEmpty()) {
                                         pending = PendingAction.Delete(entries, activeVm)
-                                    } else toast(context.getString(R.string.range_select_hint))
-                                },
-                                onRename = {
-                                    val entries = activeVm.selectedEntries()
-                                    if (entries.size == 1) {
-                                        pending = PendingAction.Rename(entries.first(), activeVm)
-                                    } else toast(context.getString(R.string.range_select_hint))
-                                },
-                                onRefresh = { activeVm.refresh() },
-                                onBookmark = { activeVm.toggleBookmark() },
-                                // Item 5：复制当前活动窗格目录路径到剪贴板
-                                onCopyPath = {
-                                    val path = activeUi.path
-                                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
-                                        as android.content.ClipboardManager
-                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("path", path))
-                                    toast(context.getString(R.string.path_copied, path))
-                                },
-                                onExtract = {
-                                    if (ArchiveEngine.isArchivePath(activeUi.path)) {
-                                        pending = PendingAction.Extract(listOf(activeUi.path))
                                     }
                                 },
-                                onToast = { toast(it) }
+                                onRename = {
+                                    if (entries.size == 1) {
+                                        pending = PendingAction.Rename(entries.first(), activeVm)
+                                    }
+                                },
+                                onInfo = {
+                                    entries.firstOrNull()?.let { fileInfoEntry = it }
+                                },
+                                onMore = { showActionSheet = true },
+                                onSelectAll = { activeVm.selectAll() },
+                                onInvert = { activeVm.invertSelection() },
+                                onClear = { activeVm.clearSelection() }
                             )
                         }
 
-                        // 全页面底部滚动进度条（整页宽度，绑定活动窗格）
-                        if (!activeUi.loading && activeUi.error == null && progressTotalItems > 0) {
-                            PaneProgressBar(
-                                listState = activeVm.listState,
-                                gridState = activeVm.gridState,
-                                isList = activeUi.viewMode == ViewMode.LIST,
-                                totalItems = progressTotalItems
-                            )
-                        }
+                        // 底部导航：后退 / 前进 / 面包屑 / 上级 / 跳转（始终保留）
+                        PaneNavBar(
+                            canBack = activeUi.canBack,
+                            canForward = activeUi.canForward,
+                            path = activeUi.path,
+                            onBack = { activeVm.back() },
+                            onForward = { activeVm.forward() },
+                            onUp = { activeVm.openParent() },
+                            onJump = { showJump = true },
+                            onNavigate = { activeVm.open(it) }
+                        )
                     }
                 }
             }
@@ -1098,6 +1112,14 @@ fun MainScreen() {
         }
     }
 
+    // 文件信息底部弹窗：完整文件名（可复制）+ 路径/大小/时间
+    fileInfoEntry?.let { entry ->
+        FileInfoSheet(
+            entry = entry,
+            onDismiss = { fileInfoEntry = null }
+        )
+    }
+
     // 多选操作面板（需求 4：操作按钮触发；任务 7：复用主页底部文件操作逻辑）
     if (showActionSheet) {
         val selected = activeVm.selectedEntries()
@@ -1227,7 +1249,8 @@ fun MainScreen() {
                         title = stringResource(R.string.sel_props),
                         onClick = {
                             showActionSheet = false
-                            if (singleSel) pending = PendingAction.Properties(selected.first())
+                            // 需求 4：属性/查看全名统一走底部弹窗（完整文件名可复制）
+                            if (singleSel) fileInfoEntry = selected.first()
                             else toast(context.getString(R.string.range_select_hint))
                         },
                         enabled = singleSel
@@ -1879,361 +1902,6 @@ private fun TrashRow(
                 contentDescription = stringResource(R.string.trash_delete_forever),
                 modifier = Modifier.size(18.dp),
                 tint = MaterialTheme.colorScheme.error
-            )
-        }
-    }
-}
-
-// ==================== 多选操作栏 ====================
-
-/**
- * 多选操作栏（需求 4）：五按钮 - 全选 / 反选 / 区间选择 / 取消 / 操作。
- * - 全选：选中当前列表所有可见项（不含已隐藏的）。
- * - 反选：切换所有项的选中状态。
- * - 区间选择：以当前选中项为锚点，下次点击列表项时区间选中。
- * - 取消：清空选中并退出选择模式。
- * - 操作：弹出底部面板（分享 / 系统打开 / 内置模块 / 文件操作）。
- */
-@Composable
-private fun SelectionBar(
-    count: Int,
-    single: Boolean,
-    hasAnchor: Boolean,
-    onCopy: () -> Unit,
-    onCut: () -> Unit,
-    onDelete: () -> Unit,
-    onRename: () -> Unit,
-    onBatch: () -> Unit,
-    onProperties: () -> Unit,
-    onSelectAll: () -> Unit,
-    onInvert: () -> Unit,
-    onRangeSelect: () -> Unit,
-    onClear: () -> Unit,
-    onAction: () -> Unit
-) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // 标题行
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    stringResource(R.string.selected_count, count),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                if (hasAnchor) {
-                    Text(
-                        stringResource(R.string.range_select_hint),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(end = 4.dp)
-                    )
-                }
-            }
-            // 五按钮行（横向滚动以适配窄屏）
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                SelectionAction(
-                    Icons.Rounded.SelectAll,
-                    stringResource(R.string.select_all),
-                    onSelectAll
-                )
-                SelectionAction(
-                    Icons.Rounded.CompareArrows,
-                    stringResource(R.string.invert_selection),
-                    onInvert
-                )
-                SelectionAction(
-                    Icons.Rounded.CenterFocusWeak,
-                    stringResource(R.string.range_select),
-                    onRangeSelect,
-                    tint = if (hasAnchor) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurface
-                )
-                SelectionAction(
-                    Icons.Rounded.Close,
-                    stringResource(R.string.cancel),
-                    onClear
-                )
-                SelectionAction(
-                    Icons.Rounded.MoreVert,
-                    stringResource(R.string.action),
-                    onAction,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SelectionAction(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    tint: Color = if (enabled) MaterialTheme.colorScheme.onSurface
-    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
-) {
-    Column(
-        modifier = Modifier
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(
-            icon,
-            contentDescription = label,
-            modifier = Modifier.size(22.dp),
-            tint = tint
-        )
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = tint
-        )
-    }
-}
-
-// ==================== 统一主操作栏（需求 1：一套，随活动窗格） ====================
-
-/** 统一主操作栏：导航行 + 操作行（横向滚动），控制权自动作用于活动窗格。 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun MainActionBar(
-    vm: FileViewModel,
-    canPaste: Boolean,
-    searchActive: Boolean,
-    filterActive: Boolean,
-    onToggleSearch: () -> Unit,
-    onToggleFilter: () -> Unit,
-    onJump: () -> Unit,
-    onNew: () -> Unit,
-    onCopy: () -> Unit,
-    onCut: () -> Unit,
-    onPaste: () -> Unit,
-    onDelete: () -> Unit,
-    onRename: () -> Unit,
-    onRefresh: () -> Unit,
-    onBookmark: () -> Unit,
-    onCopyPath: () -> Unit,
-    onExtract: () -> Unit,
-    onToast: (String) -> Unit
-) {
-    val ui by vm.ui.collectAsState()
-    val scope = rememberCoroutineScope()
-    var showSortMenu by remember { mutableStateOf(false) }
-    var showMoreMenu by remember { mutableStateOf(false) }
-    // 六点菜单的过滤子菜单（MoreVert → 过滤 → 模式子菜单）
-    var showFilterMenu by remember { mutableStateOf(false) }
-
-    Surface(color = MaterialTheme.colorScheme.surface) {
-        Column {
-            // 行1：导航（后退/前进/面包屑/上级/跳转）
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { vm.back() }, enabled = ui.canBack) {
-                    Icon(
-                        Icons.Rounded.ArrowBack,
-                        contentDescription = stringResource(R.string.close),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(onClick = { vm.forward() }, enabled = ui.canForward) {
-                    Icon(
-                        Icons.Rounded.ArrowForward,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Breadcrumb(
-                    path = ui.path,
-                    modifier = Modifier.weight(1f),
-                    onNavigate = { vm.open(it) }
-                )
-                IconButton(onClick = { vm.openParent() }) {
-                    Icon(
-                        Icons.Rounded.ArrowUpward,
-                        contentDescription = stringResource(R.string.go_up),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(onClick = onJump) {
-                    Icon(
-                        Icons.Rounded.CenterFocusWeak,
-                        contentDescription = stringResource(R.string.jump_to_path),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            Divider(modifier = Modifier.padding(horizontal = 12.dp))
-
-            // 行2：操作（横向滚动，居中排布）
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // 新建：点击后弹出对话框选择文件/文件夹并输入名称
-                ActionIcon(Icons.Rounded.CreateNewFolder, stringResource(R.string.new_node), onNew)
-                // Item 4：书签当前文件夹（一键切换）
-                ActionIcon(
-                    if (ui.isBookmarked) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                    stringResource(R.string.add_bookmark),
-                    onBookmark,
-                    tint = if (ui.isBookmarked) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurface
-                )
-                // Item 5：复制当前目录路径
-                ActionIcon(Icons.Rounded.ContentPaste, stringResource(R.string.copy_path), onCopyPath)
-                // 问题 4：底部操作栏六点菜单 (MoreVert) 暂时隐藏
-                //   根因：原本子菜单 DropdownMenu 的 expanded 直接复用 showMoreMenu，
-                //   导致打开瞬间自动展开"显示方式"子菜单（视觉"第一项自动展开"），
-                //   且 anchor 在横向滚动的 Row 内会触发位置跳跃（定位乱跑）。
-                //   等后续改用独立 SubMenu 状态（而非嵌套 DropdownMenu 共享 expanded）
-                //   再恢复显示。快捷入口（⛶/↕/⛶过滤/⊞视图）保留正常使用。
-                // TODO 问题 3：重写 MoreVert 使用独立 showViewModeMenu / showSortMenu 状态。
-                // 过滤子菜单（SortMenu 在下方 Box 中声明）
-                DropdownMenu(
-                    expanded = showFilterMenu,
-                    onDismissRequest = { showFilterMenu = false }
-                ) {
-                    FilterMode.values().forEach { mode ->
-                        DropdownMenuItem(
-                            text = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (ui.filterMode == mode) {
-                                        Icon(
-                                            Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                    }
-                                    Text(stringResource(mode.labelRes))
-                                }
-                            },
-                            onClick = {
-                                showFilterMenu = false
-                                vm.setFilterMode(mode)
-                            }
-                        )
-                    }
-                }
-                ActionIcon(Icons.Rounded.ContentCopy, stringResource(R.string.copy), onCopy)
-                ActionIcon(Icons.Rounded.ContentCut, stringResource(R.string.cut), onCut)
-                ActionIcon(
-                    Icons.Rounded.ContentPaste, stringResource(R.string.paste), onPaste,
-                    tint = if (canPaste) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                ActionIcon(Icons.Rounded.Delete, stringResource(R.string.delete), onDelete)
-                ActionIcon(
-                    Icons.Rounded.DriveFileRenameOutline, stringResource(R.string.rename), onRename
-                )
-                // 搜索（点击展开搜索设置 Dialog）
-                ActionIcon(
-                    Icons.Rounded.Search, stringResource(R.string.search), onToggleSearch,
-                    tint = if (searchActive) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                // 过滤（快捷按钮，独立入口；MoreVert 内也有过滤子菜单）
-                ActionIcon(
-                    Icons.Rounded.FilterList, stringResource(R.string.filter), onToggleFilter,
-                    tint = if (filterActive || ui.typeFilters.isNotEmpty()) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                // 排序（快捷按钮，独立入口；MoreVert 内也有排序入口）
-                Box {
-                    ActionIcon(Icons.Rounded.Sort, stringResource(R.string.sort), onClick = { showSortMenu = true })
-                    SortMenu(
-                        expanded = showSortMenu,
-                        ui = ui,
-                        onDismiss = { showSortMenu = false },
-                        onSort = { vm.setSortBy(it) }
-                    )
-                }
-                // 显示方式快捷切换（MoreVert 内也有完整列表）
-                ActionIcon(
-                    Icons.Rounded.GridView,
-                    stringResource(R.string.view_mode),
-                    onClick = { vm.toggleViewMode() }
-                )
-                ActionIcon(Icons.Rounded.Refresh, stringResource(R.string.refresh), onRefresh)
-            }
-        }
-    }
-}
-
-/** 底栏操作图标（含文字标签，便于发现功能）。 */
-@Composable
-private fun ActionIcon(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant
-) {
-    Column(
-        modifier = Modifier
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = tint,
-            maxLines = 1
-        )
-    }
-}
-
-/** 排序菜单：点击已选中的项切换升/降序（由 VM.setSortBy 处理）。 */
-@Composable
-private fun SortMenu(
-    expanded: Boolean,
-    ui: FileViewModel.UiState,
-    onDismiss: () -> Unit,
-    onSort: (com.freefile.vfs.SortBy) -> Unit
-) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        listOf(
-            com.freefile.vfs.SortBy.NAME to R.string.sort_by_name,
-            com.freefile.vfs.SortBy.SIZE to R.string.sort_by_size,
-            com.freefile.vfs.SortBy.TYPE to R.string.sort_by_type,
-            com.freefile.vfs.SortBy.MODIFIED to R.string.sort_by_time
-        ).forEach { (key, labelRes) ->
-            DropdownMenuItem(
-                text = {
-                    val arrow = when {
-                        ui.sortBy != key -> ""
-                        ui.sortAsc -> " ↑"
-                        else -> " ↓"
-                    }
-                    Text(stringResource(labelRes) + arrow)
-                },
-                onClick = {
-                    onDismiss()
-                    onSort(key)
-                }
             )
         }
     }

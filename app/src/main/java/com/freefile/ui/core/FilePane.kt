@@ -70,6 +70,7 @@ fun FilePane(
                 listState = vm.listState,
                 gridState = vm.gridState,
                 onScrollConsumed = vm::consumeScrollTo,
+                onScrollRestoreConsumed = vm::consumeScrollRestore,
                 onOpen = { entry ->
                     when {
                         // 多选模式：单击切换选中

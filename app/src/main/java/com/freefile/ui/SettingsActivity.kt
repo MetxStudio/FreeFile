@@ -37,7 +37,11 @@ class SettingsActivity : AppCompatActivity() {
                 )
             }
         }
-        // 进入设置页时刷新一次权限快照
-        lifecycleScope.launch { permissionManager.refresh() }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 首次进入 + 从系统授权页返回都重新读取权限，避免状态行仍显示"未授予"
+        lifecycleScope.launch { FreeFileApp.instance.permissionManager.refresh() }
     }
 }

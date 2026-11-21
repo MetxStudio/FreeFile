@@ -46,11 +46,16 @@ class PermissionManager(private val context: Context) {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
             Environment.isExternalStorageManager()
 
-    /** 传统 READ_EXTERNAL_STORAGE 状态（低版本设备）。 */
+    /**
+     * 传统 READ_EXTERNAL_STORAGE 状态（仅 Android 10 及以下代表完整文件访问）。
+     * Android 11+ 即使该权限被授予，File.listFiles() 也只返回可访问目录/媒体，
+     * 普通文件仍被过滤，必须依赖 MANAGE_EXTERNAL_STORAGE，否则会误判为"已授予"。
+     */
     fun hasLegacyStorage(): Boolean =
-        ContextCompat.checkSelfPermission(
-            context, Manifest.permission.READ_EXTERNAL_STORAGE
-        ) == PackageManager.PERMISSION_GRANTED
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.R &&
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
 
     /** 刷新整体快照（检测 Root/Shizuku 有一定开销，放在 IO）。 */
     suspend fun refresh(): Snapshot = withContext(Dispatchers.IO) {

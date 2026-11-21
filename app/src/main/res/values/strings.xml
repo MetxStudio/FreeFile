@@ -25,6 +25,8 @@
     <string name="more">更多</string>
     <string name="settings">设置</string>
     <string name="go_up">上级目录</string>
+    <string name="go_back">后退</string>
+    <string name="go_forward">前进</string>
     <string name="jump_to_path">跳转到目录</string>
     <string name="view_mode">视图</string>
     <string name="view_mode_list">列表</string>

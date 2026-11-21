@@ -127,11 +127,16 @@ object AgentSettings {
         baseUrl: String,
         apiKey: String,
         model: String
-    ) = appContext.agentDataStore.edit { p ->
-        p[KEY_PROVIDER] = providerId
-        p[KEY_BASE_URL] = baseUrl.trim().trimEnd('/')
-        p[KEY_API_KEY] = apiKey.trim()
-        p[KEY_MODEL] = model.trim()
+    ) {
+        // edit 返回写入后的完整快照：同步刷新内存态，保证保存回调里立即读到 isConfigured，
+        // 而不是等 DataStore 收集协程稍后推送（否则会停留在"尚未配置"）。
+        val prefs = appContext.agentDataStore.edit { p ->
+            p[KEY_PROVIDER] = providerId
+            p[KEY_BASE_URL] = baseUrl.trim().trimEnd('/')
+            p[KEY_API_KEY] = apiKey.trim()
+            p[KEY_MODEL] = model.trim()
+        }
+        _state.value = read(prefs)
     }
 
     suspend fun setEntryVisible(v: Boolean) = put { it[KEY_ENTRY_VISIBLE] = v }

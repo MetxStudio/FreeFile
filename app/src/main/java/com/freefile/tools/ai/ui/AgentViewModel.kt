@@ -60,6 +60,9 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
     fun bootstrap(paths: List<String>, prompt: String?) =
         orchestrator.bootstrap(paths, prompt)
 
+    /** 页面重新可见/返回前台时重新同步"是否已配置"，把 NEEDS_SETUP 及时切到 IDLE。 */
+    fun refreshConfigState() = orchestrator.onConfigMaybeChanged()
+
     fun send(text: String, attachedPaths: List<String> = emptyList()) =
         orchestrator.send(text, attachedPaths)
 
