@@ -12,6 +12,7 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Refresh
@@ -55,6 +56,7 @@ fun GlobalActionsMenu(
     onSearch: () -> Unit,
     onFilter: () -> Unit,
     onJump: () -> Unit,
+    onJumpToItem: () -> Unit,
     onExtract: () -> Unit
 ) {
     var showSortMenu by remember { mutableStateOf(false) }
@@ -168,6 +170,9 @@ fun GlobalActionsMenu(
         }
         MenuEntry(Icons.Rounded.CenterFocusWeak, stringResource(R.string.jump_to_path)) {
             onDismiss(); onJump()
+        }
+        MenuEntry(Icons.Rounded.FormatListNumbered, stringResource(R.string.jump_to_item)) {
+            onDismiss(); onJumpToItem()
         }
         if (showExtract) {
             Divider()

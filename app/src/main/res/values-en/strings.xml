@@ -82,6 +82,8 @@
     <string name="dlg_jump_title">Go to folder</string>
     <string name="dlg_jump_label">Folder path</string>
     <string name="dlg_jump_confirm">Go</string>
+    <string name="jump_to_item">Jump to item n</string>
+    <string name="dlg_jump_item_label">Item number (1 - %1$d)</string>
     <string name="dlg_delete_title">Confirm delete</string>
     <string name="dlg_delete_message">Move %1$d selected items to trash?</string>
     <string name="dlg_delete_permanent">Delete permanently</string>

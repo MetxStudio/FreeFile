@@ -171,6 +171,7 @@ import com.freefile.ui.files.FilterMode
 import com.freefile.ui.files.FileTypes
 import com.freefile.ui.files.FileViewModel
 import com.freefile.ui.files.GlobalActionsMenu
+import com.freefile.ui.files.ViewMode
 import com.freefile.ui.network.AddNetworkDialog
 import com.freefile.ui.tabs.Pane
 import com.freefile.ui.tabs.TabManager
@@ -255,6 +256,9 @@ fun MainScreen() {
     var showGlobalMenu by remember { mutableStateOf(false) }
     // 文件信息底部弹窗（完整文件名 + 可复制）
     var fileInfoEntry by remember { mutableStateOf<VfsEntry?>(null) }
+    // 跳转到第 n 项
+    var showJumpToItem by remember { mutableStateOf(false) }
+    var jumpItemInput by remember { mutableStateOf("") }
     // 打开方式 Activity 结果回传：仅「解压此压缩包」回传路径，触发 PendingAction.Extract
     val openWithLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -715,6 +719,10 @@ fun MainScreen() {
                                     if (showFilter) showSearch = false
                                 },
                                 onJump = { showJump = true },
+                                onJumpToItem = {
+                                    jumpItemInput = ""
+                                    showJumpToItem = true
+                                },
                                 onExtract = {
                                     if (ArchiveEngine.isArchivePath(activeUi.path)) {
                                         pending = PendingAction.Extract(listOf(activeUi.path))
@@ -1117,6 +1125,58 @@ fun MainScreen() {
         FileInfoSheet(
             entry = entry,
             onDismiss = { fileInfoEntry = null }
+        )
+    }
+
+    // 跳转到第 n 项（顶栏「更多」菜单入口）
+    if (showJumpToItem) {
+        val remoteRoot = activeUi.path.startsWith("remote://") &&
+            !activeUi.path.removePrefix("remote://").trimEnd('/').contains('/')
+        val hasParent = activeUi.path.isNotBlank() &&
+            activeUi.path.trimEnd('/') != "" &&
+            activeUi.path != "/" &&
+            !activeUi.searchMode &&
+            !remoteRoot
+        val total = activeUi.entries.size + if (hasParent) 1 else 0
+        AlertDialog(
+            onDismissRequest = { showJumpToItem = false },
+            title = { Text(stringResource(R.string.jump_to_item)) },
+            text = {
+                OutlinedTextField(
+                    value = jumpItemInput,
+                    onValueChange = { input ->
+                        jumpItemInput = input.filter { it.isDigit() }.take(9)
+                    },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.dlg_jump_item_label, total)) }
+                )
+            },
+            confirmButton = {
+                val n = jumpItemInput.toIntOrNull()
+                TextButton(
+                    enabled = n != null && n in 1..total,
+                    onClick = {
+                        if (n != null) {
+                            val index = (n - 1).coerceIn(0, (total - 1).coerceAtLeast(0))
+                            scope.launch {
+                                if (activeUi.viewMode == ViewMode.LIST) {
+                                    activeVm.listState.scrollToItem(index)
+                                } else {
+                                    activeVm.gridState.scrollToItem(index)
+                                }
+                            }
+                        }
+                        showJumpToItem = false
+                    }
+                ) {
+                    Text(stringResource(R.string.dlg_jump_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showJumpToItem = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
         )
     }
 

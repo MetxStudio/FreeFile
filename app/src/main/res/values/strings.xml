@@ -82,6 +82,8 @@
     <string name="dlg_jump_title">跳转到目录</string>
     <string name="dlg_jump_label">目录路径</string>
     <string name="dlg_jump_confirm">跳转</string>
+    <string name="jump_to_item">跳转到第 n 项</string>
+    <string name="dlg_jump_item_label">序号（1 - %1$d）</string>
     <string name="dlg_delete_title">确认删除</string>
     <string name="dlg_delete_message">确定将选中的 %1$d 项移入回收站？</string>
     <string name="dlg_delete_permanent">永久删除</string>

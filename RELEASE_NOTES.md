@@ -1,4 +1,4 @@
-# FreeFile X0 — First Public Release
+# FreeFile X1 — First Public Release
 
 > All-in-one file master: a dual-pane Android file manager built with Jetpack Compose, now in its first public release.
 

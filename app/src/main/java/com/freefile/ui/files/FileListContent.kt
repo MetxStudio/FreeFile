@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -371,6 +372,20 @@ fun FileListContent(
                     }
                 }
             }
+        }
+
+        // 右侧可拖动滚动条（列表 / 网格通用，随内容高度显示滑块）
+        if (!state.loading && state.error == null && state.entries.isNotEmpty()) {
+            PaneScrollBar(
+                listState = listState,
+                gridState = gridState,
+                isList = state.viewMode == ViewMode.LIST,
+                totalItems = state.entries.size + parentOffset,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(vertical = 8.dp)
+            )
         }
 
         // 搜索进度提示（页面下方）：普通浅搜索与深度搜索都实时显示已找到数量

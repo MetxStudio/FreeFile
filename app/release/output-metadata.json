@@ -11,8 +11,8 @@
       "type": "SINGLE",
       "filters": [],
       "attributes": [],
-      "versionCode": 1,
-      "versionName": "FreeFile X0",
+      "versionCode": 2,
+      "versionName": "FreeFile X1",
       "outputFile": "app-release.apk"
     }
   ],

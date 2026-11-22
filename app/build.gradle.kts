@@ -12,8 +12,8 @@ android {
         applicationId = "com.freefile"
         minSdk = 24
         targetSdk = 33
-        versionCode = 1
-        versionName = "FreeFile X0"
+        versionCode = 2
+        versionName = "FreeFile X1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

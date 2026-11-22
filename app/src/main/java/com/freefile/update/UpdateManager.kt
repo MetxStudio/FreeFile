@@ -34,7 +34,7 @@ import java.io.IOException
  * {
  *   "versionName": "FreeFile X1",
  *   "versionCode": 2,
- *   "downloadUrl": "https://github.com/MetxStudio/FreeFile/releases/download/vX0/freefile.apk",
+ *   "downloadUrl": "https://github.com/MetxStudio/FreeFile/releases/download/vX1/freefile.apk",
  *   "releaseNotes": "更新内容...",
  *   "fileSize": 12345678
  * }
@@ -46,7 +46,7 @@ object UpdateManager {
 
     /** 阿里云 bucket 上的版本 JSON 地址。发布时替换为实际 URL。 */
     private const val VERSION_CHECK_URL =
-        "https://metxandroid.oss-cn-beijing.aliyuncs.com/json/freefile_version.json"
+        "https://metxandroid.oss-cn-beijing.aliyuncs.com/json/freefile-version.json"
 
     private val client = OkHttpClient()
 
