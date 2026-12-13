@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_more">更多</string>
+    <string name="web_confirm">确认</string>
+    <string name="web_home">打开主页</string>
+    <string name="web_homepage">主页网址</string>
+    <string name="web_night_mode">网页夜间模式</string>
+
+    <string name="web_bookmark_add">收藏当前页</string>
+    <string name="web_bookmark_added">已添加书签</string>
+    <string name="web_bookmark_exists">书签已存在</string>
+    <string name="web_bookmark_delete">删除书签</string>
+    <string name="web_bookmarks">书签</string>
+    <string name="web_bookmarks_empty">暂无书签，可从网页右上角菜单收藏当前页</string>
+    <string name="web_history">历史记录</string>
+    <string name="web_history_search">搜索标题或网址</string>
+    <string name="web_history_clear">清空</string>
+    <string name="web_history_empty">暂无历史记录</string>
+    <string name="web_history_no_results">没有匹配的历史记录</string>
+
+    <string name="web_incognito_turn_on">开启无痕模式</string>
+    <string name="web_incognito_turn_off">关闭无痕模式</string>
+    <string name="web_incognito_enabled">已开启无痕模式</string>
+    <string name="web_incognito_disabled">已关闭无痕模式</string>
+    <string name="web_incognito_active">无痕中 · 不记历史或标签，退出时清 Cookie/缓存</string>
+    <string name="web_incognito_summary">切换模式会关闭当前全部标签。无痕模式不保存浏览历史和标签会话，不接收新 Cookie，绕过 WebView 缓存，并在进入和退出时清除本查看器共享的 Cookie、缓存及站点存储。主动创建的书签和下载记录会保留。</string>
+
+    <string name="web_ua_mode">设备/用户代理模式</string>
+    <string name="web_ua_mobile">移动</string>
+    <string name="web_ua_desktop">桌面</string>
+    <string name="web_ua_custom">自定义</string>
+
+    <string name="web_downloads_title">下载管理</string>
+    <string name="web_downloads_empty">暂无下载任务</string>
+    <string name="web_download_clear_finished">清理已结束</string>
+    <string name="web_download_remove">移除记录</string>
+    <string name="web_download_cancel">取消</string>
+    <string name="web_download_cancelled">已取消</string>
+    <string name="web_download_retry">重试</string>
+    <string name="web_download_location">保存位置：%1$s</string>
+    <string name="web_download_interrupted">应用退出导致下载中断</string>
+    <string name="web_download_blob_retry_hint">blob/data 内容依赖原页面会话，请回到原网页重新触发下载</string>
+    <string name="web_download_directory">下载保存目录</string>
+    <string name="web_download_default_directory">默认：系统下载目录（旧系统不可写时使用应用下载目录）</string>
+    <string name="web_download_local_directory">本地目录</string>
+    <string name="web_download_vfs_directory">VFS/远程目录</string>
+    <string name="web_download_use_default">默认目录</string>
+    <string name="web_download_choose_directory">选择下载目录</string>
+    <string name="web_download_directory_root">选择本地存储或已配置的网络位置</string>
+    <string name="web_download_local_storage">设备内部存储</string>
+    <string name="web_download_app_directory">应用下载目录</string>
+    <string name="web_download_parent_directory">返回上级</string>
+    <string name="web_download_no_subdirectories">没有可进入的子目录，可选择当前目录</string>
+    <string name="web_download_use_directory">使用当前目录</string>
+</resources>

@@ -1,5 +1,7 @@
 package com.freefile.vfs
 
+import io.airlift.compress.zstd.ZstdInputStream
+import net.jpountz.lz4.LZ4FrameInputStream
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
@@ -50,11 +52,13 @@ object ArchiveEngine : FileEngine {
         return when {
             n.endsWith(".tar") || n.endsWith(".tar.gz") || n.endsWith(".tgz") ||
                 n.endsWith(".tar.bz2") || n.endsWith(".tbz2") ||
-                n.endsWith(".tar.xz") || n.endsWith(".txz") -> Kind.TAR
+                n.endsWith(".tar.xz") || n.endsWith(".txz") ||
+                n.endsWith(".tar.zst") || n.endsWith(".tar.lz4") -> Kind.TAR
             n.endsWith(".zip") || n.endsWith(".jar") || n.endsWith(".apk") -> Kind.ZIP
             n.endsWith(".7z") -> Kind.SEVEN_Z
             n.endsWith(".rar") -> Kind.RAR
-            n.endsWith(".gz") || n.endsWith(".bz2") || n.endsWith(".xz") -> Kind.COMPRESSED
+            n.endsWith(".gz") || n.endsWith(".bz2") || n.endsWith(".xz") ||
+                n.endsWith(".zst") || n.endsWith(".lz4") -> Kind.COMPRESSED
             else -> null
         }
     }
@@ -97,9 +101,13 @@ object ArchiveEngine : FileEngine {
             n.endsWith(".tar.gz") -> n.dropLast(7)
             n.endsWith(".tar.bz2") -> n.dropLast(8)
             n.endsWith(".tar.xz") -> n.dropLast(7)
+            n.endsWith(".tar.zst") -> n.dropLast(8)
+            n.endsWith(".tar.lz4") -> n.dropLast(8)
             n.endsWith(".gz") -> n.dropLast(3)
             n.endsWith(".bz2") -> n.dropLast(4)
             n.endsWith(".xz") -> n.dropLast(3)
+            n.endsWith(".zst") -> n.dropLast(4)
+            n.endsWith(".lz4") -> n.dropLast(4)
             else -> "$n.out"
         }.ifEmpty { "$n.out" }
     }
@@ -152,6 +160,8 @@ object ArchiveEngine : FileEngine {
             n.endsWith(".tar.gz") || n.endsWith(".tgz") -> TarArchiveInputStream(GzipCompressorInputStream(raw))
             n.endsWith(".tar.bz2") || n.endsWith(".tbz2") -> TarArchiveInputStream(BZip2CompressorInputStream(raw))
             n.endsWith(".tar.xz") || n.endsWith(".txz") -> TarArchiveInputStream(XZCompressorInputStream(raw))
+            n.endsWith(".tar.zst") -> TarArchiveInputStream(ZstdInputStream(raw))
+            n.endsWith(".tar.lz4") -> TarArchiveInputStream(LZ4FrameInputStream(raw))
             else -> {
                 raw.close()
                 throw VfsException("不支持的归档: ${f.name}")
@@ -165,7 +175,9 @@ object ArchiveEngine : FileEngine {
         return when {
             n.endsWith(".gz") -> GzipCompressorInputStream(raw)
             n.endsWith(".bz2") -> BZip2CompressorInputStream(raw)
-            else -> XZCompressorInputStream(raw)
+            n.endsWith(".xz") -> XZCompressorInputStream(raw)
+            n.endsWith(".zst") -> ZstdInputStream(raw)
+            else -> LZ4FrameInputStream(raw)
         }
     }
 

@@ -35,7 +35,8 @@ fun FilePane(
     onActivate: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenFile: (VfsEntry) -> Unit = {},
-    onOpenArchive: (VfsEntry) -> Unit = {}
+    onOpenArchive: (VfsEntry) -> Unit = {},
+    onDropEntries: (List<VfsEntry>, String) -> Unit = { _, _ -> }
 ) {
     val ui by vm.ui.collectAsState()
 
@@ -99,6 +100,10 @@ fun FilePane(
                     }
                 },
                 onGoUp = { vm.openParent() },
+                onDragEntries = { entry ->
+                    if (ui.selection.contains(entry.path)) vm.selectedEntries() else listOf(entry)
+                },
+                onDropEntries = onDropEntries,
                 modifier = Modifier.weight(1f)
             )
         }

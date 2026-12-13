@@ -47,7 +47,24 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            pickFirsts += "org/bouncycastle/**"
         }
+    }
+}
+
+// jsch 与 pdfbox 各自带入不同的 BouncyCastle 变体（jdk15to18 / jdk18on），
+// 统一保留 jdk18on，避免 duplicate class 与重复资源。
+configurations.all {
+    exclude(group = "org.bouncycastle", module = "bcprov-jdk15to18")
+    exclude(group = "org.bouncycastle", module = "bcpkix-jdk15to18")
+    exclude(group = "org.bouncycastle", module = "bcutil-jdk15to18")
+    exclude(group = "org.bouncycastle", module = "bcprov-jdk15on")
+    exclude(group = "org.bouncycastle", module = "bcpkix-jdk15on")
+    exclude(group = "org.bouncycastle", module = "bcutil-jdk15on")
+    resolutionStrategy {
+        force("org.bouncycastle:bcprov-jdk18on:1.75")
+        force("org.bouncycastle:bcpkix-jdk18on:1.75")
+        force("org.bouncycastle:bcutil-jdk18on:1.75")
     }
 }
 
@@ -134,7 +151,26 @@ dependencies {
     implementation("com.github.barteksc:AndroidPdfViewer:2.0.2")
     implementation("io.coil-kt:coil-gif:2.5.0")                           // GIF/WebP 动图解码器
     implementation("androidx.exifinterface:exifinterface:1.3.7")          // 图片 EXIF 信息读取
+    implementation("com.davemorrissey.labs:subsampling-scale-image-view-androidx:3.10.0") // 长图分块解码
     implementation("androidx.media3:media3-exoplayer:1.2.1")             // 音视频播放核心
     implementation("androidx.media3:media3-ui:1.2.1")                    // PlayerView 控件（含轨道选择对话框）
     implementation("androidx.media3:media3-common:1.2.1")
+    implementation("androidx.media3:media3-session:1.2.1")               // 音频后台播放 MediaSessionService
+
+    // ==================== W1：模块成熟化所需外部能力 ====================
+    // 代码编辑器内核（LGPL-2.1，许可证见 thirdparty/w1/sora-editor-main/LICENSE）
+    implementation("io.github.Rosemoe.sora-editor:editor:0.23.4")
+    implementation("io.github.Rosemoe.sora-editor:language-textmate:0.23.4")
+    // PDF 大纲/书签/文本搜索（Apache-2.0）
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    // 字符编码探测：GBK/UTF-16/Big5 等（MPL）
+    implementation("com.github.albfernandez:juniversalchardet:2.5.0")
+    // SFTP（BSD）
+    implementation("com.github.mwiede:jsch:0.2.17")
+    // LZ4 / ZSTD 编解码（commons-compress 的 LZ4/Zstd 流依赖这两个 codec）
+    implementation("org.lz4:lz4-java:1.8.0")
+    implementation("com.github.luben:zstd-jni:1.5.5-11")
+    implementation("io.airlift:aircompressor:0.27")
+    // 二维码（局域网快传，Apache-2.0）
+    implementation("com.google.zxing:core:3.5.3")
 }

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.webkit.URLUtil
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -37,18 +38,27 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tab
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -109,6 +119,9 @@ fun WebViewerScreen(
     val scope = rememberCoroutineScope()
     val store = remember { TabStore(context) }
     val webSettings = remember { WebSettingsStore(context) }
+    val libraryStore = remember { WebLibraryStore(context) }
+    WebDownloadCenter.init(context)
+    var incognito by remember { mutableStateOf(false) }
 
     // ---- 标签状态 ----
     val tabs = remember { mutableListOf<TabItem>().toMutableStateList() }
@@ -121,6 +134,10 @@ fun WebViewerScreen(
     var showAddressDialog by remember { mutableStateOf(false) }
     // 设置页
     var showSettings by remember { mutableStateOf(false) }
+    var showLibrary by remember { mutableStateOf<WebLibraryPage?>(null) }
+    var showDownloads by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var showIncognitoDialog by remember { mutableStateOf(false) }
     // 文件选择回调（拍照/<input type=file>）
     var fileChooserCallback by remember { mutableStateOf<android.webkit.ValueCallback<Array<Uri>>?>(null) }
     // 下载任务（HTTP 系统下载器 + blob/data JS 桥）实时进度
@@ -147,9 +164,13 @@ fun WebViewerScreen(
                 val i = idx(tabId); if (i >= 0) tabs[i] = tabs[i].copy(url = url, isLoading = true)
             }
             override fun onPageFinished(tabId: Long, url: String, canGoBack: Boolean, canGoForward: Boolean) {
-                val i = idx(tabId); if (i >= 0) tabs[i] = tabs[i].copy(
-                    url = url, isLoading = false, canGoBack = canGoBack, canGoForward = canGoForward
-                )
+                val i = idx(tabId)
+                if (i >= 0) {
+                    tabs[i] = tabs[i].copy(
+                        url = url, isLoading = false, canGoBack = canGoBack, canGoForward = canGoForward
+                    )
+                    if (!incognito) libraryStore.recordHistory(url, tabs[i].title)
+                }
             }
             override fun onReceivedTitle(tabId: Long, title: String) {
                 val i = idx(tabId); if (i >= 0 && title.isNotBlank()) tabs[i] = tabs[i].copy(title = title)
@@ -251,9 +272,11 @@ fun WebViewerScreen(
     }
 
     fun webViewFor(tab: TabItem): WebView =
-        webViews.getOrPut(tab.id) { createTabWebView(context, tab.id, tab.url, webSettings, callbacks) }
+        webViews.getOrPut(tab.id) {
+            createTabWebView(context, tab.id, tab.url, webSettings, callbacks, incognito)
+        }
 
-    fun newTab(url: String = DEFAULT_HOME, switchTo: Boolean = true) {
+    fun newTab(url: String = resolveInput("", webSettings.homePage), switchTo: Boolean = true) {
         val tab = TabItem(id = nextId(), url = url, title = context.getString(R.string.web_new_tab))
         tabs.add(tab)
         if (switchTo) activeIndex = tabs.lastIndex
@@ -279,6 +302,21 @@ fun WebViewerScreen(
         activeIndex = 0
     }
 
+    fun changeIncognito(enabled: Boolean) {
+        // WebView 的 Cookie/Storage 是进程级共享，不能仅靠单个实例实现隔离。
+        // 因此切换时关闭全部标签并清除会话，普通/无痕页面绝不同时存活。
+        clearPrivateWebData(webViews.values)
+        closeAll()
+        store.clear()
+        incognito = enabled
+        newTab()
+        toast(
+            context.getString(
+                if (enabled) R.string.web_incognito_enabled else R.string.web_incognito_disabled
+            )
+        )
+    }
+
     // 初始化恢复
     LaunchedEffect(Unit) {
         val snap = store.load()
@@ -287,17 +325,19 @@ fun WebViewerScreen(
             activeIndex = snap.activeIndex.coerceIn(0, tabs.lastIndex)
             if (!initialUrl.isNullOrBlank()) newTab(initialUrl)
         } else {
-            newTab(initialUrl ?: DEFAULT_HOME)
+            newTab(initialUrl ?: resolveInput("", webSettings.homePage))
         }
     }
 
     // 持久化
-    LaunchedEffect(tabs.map { Triple(it.id, it.url, it.title) }, activeIndex) {
-        if (tabs.isNotEmpty()) store.save(tabs, activeIndex) else store.clear()
+    LaunchedEffect(tabs.map { Triple(it.id, it.url, it.title) }, activeIndex, incognito) {
+        if (incognito) store.clear()
+        else if (tabs.isNotEmpty()) store.save(tabs, activeIndex) else store.clear()
     }
 
     DisposableEffect(Unit) {
         onDispose {
+            if (incognito) clearPrivateWebData(webViews.values)
             webViews.values.forEach { it.destroy() }
             webViews.clear()
         }
@@ -314,7 +354,7 @@ fun WebViewerScreen(
 
     val current = tabs.getOrNull(activeIndex)
 
-    BackHandler {
+    BackHandler(enabled = !showSettings && showLibrary == null && !showDownloads) {
         when {
             drawerState.isOpen -> scope.launch { drawerState.close() }
             current != null && webViews[current.id]?.canGoBack() == true -> webViews[current.id]?.goBack()
@@ -399,11 +439,100 @@ fun WebViewerScreen(
                             ) {
                                 Icon(Icons.Rounded.Terminal, contentDescription = stringResource(R.string.web_console))
                             }
-                            IconButton(onClick = { showSettings = true }) {
-                                Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.web_settings))
+                            Box {
+                                IconButton(onClick = { showMoreMenu = true }) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.web_more))
+                                }
+                                DropdownMenu(
+                                    expanded = showMoreMenu,
+                                    onDismissRequest = { showMoreMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.web_bookmark_add)) },
+                                        leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, contentDescription = null) },
+                                        enabled = current?.url?.isNotBlank() == true,
+                                        onClick = {
+                                            current?.let { tab ->
+                                                val added = libraryStore.addBookmark(tab.title, tab.url)
+                                                toast(
+                                                    context.getString(
+                                                        if (added) R.string.web_bookmark_added
+                                                        else R.string.web_bookmark_exists
+                                                    )
+                                                )
+                                            }
+                                            showMoreMenu = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.web_bookmarks)) },
+                                        leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null) },
+                                        onClick = {
+                                            showLibrary = WebLibraryPage.BOOKMARKS
+                                            showMoreMenu = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.web_history)) },
+                                        leadingIcon = { Icon(Icons.Rounded.History, contentDescription = null) },
+                                        onClick = {
+                                            showLibrary = WebLibraryPage.HISTORY
+                                            showMoreMenu = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.web_downloads_title)) },
+                                        leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                        onClick = {
+                                            showDownloads = true
+                                            showMoreMenu = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.web_home)) },
+                                        leadingIcon = { Icon(Icons.Rounded.Home, contentDescription = null) },
+                                        onClick = {
+                                            val home = resolveInput("", webSettings.homePage)
+                                            current?.let { webViews[it.id]?.loadUrl(home) } ?: newTab(home)
+                                            showMoreMenu = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.web_settings)) },
+                                        leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                                        onClick = {
+                                            showSettings = true
+                                            showMoreMenu = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    if (incognito) R.string.web_incognito_turn_off
+                                                    else R.string.web_incognito_turn_on
+                                                )
+                                            )
+                                        },
+                                        leadingIcon = { Icon(Icons.Rounded.VisibilityOff, contentDescription = null) },
+                                        onClick = {
+                                            showIncognitoDialog = true
+                                            showMoreMenu = false
+                                        }
+                                    )
+                                }
                             }
                         }
                     )
+                    if (incognito) {
+                        Text(
+                            stringResource(R.string.web_incognito_active),
+                            modifier = Modifier.fillMaxWidth().background(Color(0xFF303134))
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
                     val prog = current?.progress ?: 0
                     if (current?.isLoading == true && prog in 1..99) {
                         LinearProgressIndicator(progress = { prog / 100f }, modifier = Modifier.fillMaxWidth().height(3.dp), color = Primary)
@@ -448,17 +577,18 @@ fun WebViewerScreen(
                             )
                         }
                     }
-                    if (downloads.isNotEmpty()) {
+                    val activeDownloads = downloads.filter { it.status == WebDownloadStatus.RUNNING }
+                    if (activeDownloads.isNotEmpty()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            downloads.takeLast(3).forEach { task ->
+                            activeDownloads.takeLast(3).forEach { task ->
                                 DownloadProgressRow(
                                     task = task,
-                                    onDismiss = { WebDownloadCenter.clear(task.id) }
+                                    onDismiss = { WebDownloadCenter.cancel(task.id) }
                                 )
                             }
                         }
@@ -473,7 +603,7 @@ fun WebViewerScreen(
         AddressDialog(
             initialUrl = current?.url ?: "",
             onGo = { input ->
-                val target = resolveInput(input)
+                val target = resolveInput(input, webSettings.homePage)
                 current?.let { webViews[it.id]?.loadUrl(target) } ?: newTab(target)
                 showAddressDialog = false
             },
@@ -487,25 +617,94 @@ fun WebViewerScreen(
             store = webSettings,
             onBack = {
                 showSettings = false
-                // 重新应用设置到所有 WebView
-                webViews.values.forEach { applySettings(it, webSettings) }
+                webViews.values.forEach { applySettings(it, webSettings, incognito) }
+                current?.let { webViews[it.id]?.reload() }
                 ProxyHelper.apply(context, webSettings)
             }
         )
     }
+
+    showLibrary?.let { page ->
+        WebLibraryScreen(
+            page = page,
+            store = libraryStore,
+            onBack = { showLibrary = null },
+            onOpen = { url ->
+                current?.let { webViews[it.id]?.loadUrl(url) } ?: newTab(url)
+                showLibrary = null
+            }
+        )
+    }
+
+    if (showDownloads) {
+        WebDownloadManagerScreen(onBack = { showDownloads = false })
+    }
+
+    if (showIncognitoDialog) {
+        AlertDialog(
+            onDismissRequest = { showIncognitoDialog = false },
+            title = {
+                Text(
+                    stringResource(
+                        if (incognito) R.string.web_incognito_turn_off else R.string.web_incognito_turn_on
+                    )
+                )
+            },
+            text = { Text(stringResource(R.string.web_incognito_summary)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showIncognitoDialog = false
+                    changeIncognito(!incognito)
+                }) { Text(stringResource(R.string.web_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showIncognitoDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    BackHandler(enabled = showSettings || showLibrary != null || showDownloads) {
+        when {
+            showSettings -> {
+                showSettings = false
+                webViews.values.forEach { applySettings(it, webSettings, incognito) }
+                current?.let { webViews[it.id]?.reload() }
+                ProxyHelper.apply(context, webSettings)
+            }
+            showLibrary != null -> showLibrary = null
+            showDownloads -> showDownloads = false
+        }
+    }
 }
 
-private const val DEFAULT_HOME = "https://www.baidu.com"
+private const val DEFAULT_HOME = WebSettingsStore.DEFAULT_HOME_PAGE
 
-private fun resolveInput(input: String): String {
-    val s = input.trim()
-    if (s.isEmpty()) return DEFAULT_HOME
+private fun resolveInput(input: String, homePage: String = DEFAULT_HOME): String {
+    val s = input.trim().ifEmpty { homePage.trim().ifEmpty { DEFAULT_HOME } }
     return when {
         s.startsWith("http://") || s.startsWith("https://") ||
             s.startsWith("file://") || s.startsWith("about:") || s.startsWith("content://") -> s
         s.contains('.') && !s.contains(' ') -> "https://$s"
         else -> "https://www.baidu.com/s?wd=${Uri.encode(s)}"
     }
+}
+
+/** 仅主线程调用；WebView 数据为进程共享，因此同时清理 Cookie、缓存与站点存储。 */
+private fun clearPrivateWebData(views: Collection<WebView>) {
+    val cookies = android.webkit.CookieManager.getInstance()
+    cookies.setAcceptCookie(false)
+    cookies.removeAllCookies(null)
+    cookies.removeSessionCookies(null)
+    cookies.flush()
+    views.forEach {
+        it.clearCache(true)
+        it.clearHistory()
+        @Suppress("DEPRECATION")
+        it.clearFormData()
+    }
+    WebStorage.getInstance().deleteAllData()
 }
 
 /** 地址栏按钮（不变形）。 */

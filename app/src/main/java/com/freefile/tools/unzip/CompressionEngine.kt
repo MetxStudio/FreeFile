@@ -1,6 +1,8 @@
 package com.freefile.tools.unzip
 
+import com.github.luben.zstd.ZstdOutputStream
 import kotlinx.coroutines.CancellationException
+import net.jpountz.lz4.LZ4FrameOutputStream
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.model.ZipParameters
 import net.lingala.zip4j.model.enums.CompressionLevel
@@ -43,7 +45,9 @@ object CompressionEngine {
 		}
 	}
 	enum class Format(val extension: String) {
-		ZIP("zip"), SEVEN_Z("7z"), TAR("tar"), TAR_GZ("tar.gz"), TAR_BZ2("tar.bz2"), TAR_XZ("tar.xz")
+		ZIP("zip"), SEVEN_Z("7z"), TAR("tar"), TAR_GZ("tar.gz"), TAR_BZ2("tar.bz2"),
+		TAR_XZ("tar.xz"), TAR_ZST("tar.zst"), TAR_LZ4("tar.lz4"),
+		GZIP("gz"), XZ("xz"), ZSTD("zst"), LZ4("lz4")
 	}
 
 	enum class Level { STORE, FAST, NORMAL, MAXIMUM }
@@ -130,8 +134,11 @@ object CompressionEngine {
 			when (options.format) {
 				Format.ZIP -> writeZip(jobSources, target, options, ::checkCancelled, ::completed, ::onBytes)
 				Format.SEVEN_Z -> writeSevenZip(jobSources, target, ::checkCancelled, ::completed, ::onBytes)
-				Format.TAR, Format.TAR_GZ, Format.TAR_BZ2, Format.TAR_XZ ->
+				Format.TAR, Format.TAR_GZ, Format.TAR_BZ2, Format.TAR_XZ,
+				Format.TAR_ZST, Format.TAR_LZ4 ->
 					writeTar(jobSources, target, options.format, ::checkCancelled, ::completed, ::onBytes)
+				Format.GZIP, Format.XZ, Format.ZSTD, Format.LZ4 ->
+					writeSingle(jobSources, target, options.format, ::checkCancelled, ::completed, ::onBytes)
 			}
 			if (options.deleteSource) jobSources.forEach { it.deleteRecursively() }
 		}
@@ -249,11 +256,41 @@ object CompressionEngine {
 		}
 	}
 
+	private fun writeSingle(
+		sources: List<File>, target: File, format: Format,
+		checkCancelled: () -> Unit, completed: (File) -> Unit,
+		onBytes: (Long, String) -> Unit
+	) {
+		require(sources.size == 1 && sources[0].isFile) {
+			"独立 gz/xz/zst/lz4 仅支持单个文件；目录或多文件请使用对应 TAR 格式"
+		}
+		val source = sources[0]
+		checkCancelled()
+		BufferedOutputStream(FileOutputStream(target)).use { raw ->
+			singleCompressor(raw, format).use { output ->
+				FileInputStream(source).use { input ->
+					CountingInputStream(input) { onBytes(it, source.name) }.copyTo(output, 128 * 1024)
+				}
+			}
+		}
+		completed(source)
+	}
+
+	private fun singleCompressor(output: OutputStream, format: Format): OutputStream = when (format) {
+		Format.GZIP -> GzipCompressorOutputStream(output)
+		Format.XZ -> XZCompressorOutputStream(output)
+		Format.ZSTD -> ZstdOutputStream(output)
+		Format.LZ4 -> LZ4FrameOutputStream(output)
+		else -> error("不是单文件压缩格式")
+	}
+
 	private fun compressor(output: OutputStream, format: Format): OutputStream = when (format) {
 		Format.TAR -> output
 		Format.TAR_GZ -> GzipCompressorOutputStream(output)
 		Format.TAR_BZ2 -> BZip2CompressorOutputStream(output)
 		Format.TAR_XZ -> XZCompressorOutputStream(output)
+		Format.TAR_ZST -> ZstdOutputStream(output)
+		Format.TAR_LZ4 -> LZ4FrameOutputStream(output)
 		else -> error("不是 TAR 格式")
 	}
 }

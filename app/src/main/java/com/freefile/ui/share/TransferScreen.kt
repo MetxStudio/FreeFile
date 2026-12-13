@@ -1,8 +1,10 @@
 package com.freefile.ui.share
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,6 +43,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -48,8 +51,11 @@ import com.freefile.R
 import com.freefile.share.ShareClient
 import com.freefile.share.ShareDiscovery
 import com.freefile.share.ShareServer
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.UUID
 
 /**
  * 局域网快传页（Sprint 5）：
@@ -69,6 +75,12 @@ fun TransferScreen(onBack: () -> Unit, onMessage: (String) -> Unit) {
 
     var serverRunning by remember { mutableStateOf(false) }
     var server: ShareServer? = remember { null }
+    val shareToken = remember { UUID.randomUUID().toString().replace("-", "").take(16) }
+    val ip = remember(serverRunning) { ShareClient.localIpAddress() }
+    val shareUrl = if (serverRunning && ip != null) {
+        "http://$ip:${ShareServer.DEFAULT_PORT}/?token=$shareToken"
+    } else null
+    val qrBitmap = remember(shareUrl) { shareUrl?.let(::createQrBitmap) }
     val devices = remember { mutableStateListOf<Pair<String, Pair<String, Int>>>() } // name → (host, port)
     val received = remember { mutableStateListOf<File>() }
 
@@ -106,7 +118,7 @@ fun TransferScreen(onBack: () -> Unit, onMessage: (String) -> Unit) {
                         tmp.outputStream().use { input.copyTo(it) }
                     }
                     devices.forEach { (devName, hostPort) ->
-                        val (ok, msg) = ShareClient.upload(hostPort.first, hostPort.second, tmp)
+                        val (ok, msg) = ShareClient.upload(hostPort.first, hostPort.second, tmp, ShareDiscovery.tokenFor(devName))
                         onMessage(
                             context.getString(
                                 if (ok) R.string.share_sent else R.string.share_send_failed,
@@ -152,7 +164,6 @@ fun TransferScreen(onBack: () -> Unit, onMessage: (String) -> Unit) {
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(R.string.share_service), style = MaterialTheme.typography.titleSmall)
-                        val ip = ShareClient.localIpAddress()
                         Text(
                             if (serverRunning && ip != null) {
                                 stringResource(R.string.share_service_running, ip, ShareServer.DEFAULT_PORT)
@@ -162,18 +173,37 @@ fun TransferScreen(onBack: () -> Unit, onMessage: (String) -> Unit) {
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (shareUrl != null && qrBitmap != null) {
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                stringResource(R.string.share_web_hint),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Image(
+                                bitmap = qrBitmap.asImageBitmap(),
+                                contentDescription = stringResource(R.string.share_web_qr),
+                                modifier = Modifier.size(168.dp)
+                            )
+                            Text(
+                                shareUrl,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                     Switch(checked = serverRunning, onCheckedChange = { enable ->
                         serverRunning = enable
                         if (enable) {
                             try {
-                                val s = ShareServer(inboxDir)
+                                val s = ShareServer(inboxDir, accessToken = shareToken)
                                 s.start()
                                 server = s
                                 // 内部自带后台线程，非挂起即可调用
                                 ShareDiscovery.registerAndDiscover(
                                     "FreeFile-" + (ipSuffix(ShareClient.localIpAddress()) ?: "dev"),
-                                    ShareServer.DEFAULT_PORT
+                                    ShareServer.DEFAULT_PORT,
+                                    shareToken
                                 )
                                 ShareDiscovery.onDeviceAdded = { name, host, port ->
                                     scope.launch {
@@ -289,7 +319,7 @@ fun TransferScreen(onBack: () -> Unit, onMessage: (String) -> Unit) {
                                 } else {
                                     scope.launch {
                                         devices.forEach { (name, hp) ->
-                                            val (ok, msg) = ShareClient.upload(hp.first, hp.second, f)
+                                            val (ok, msg) = ShareClient.upload(hp.first, hp.second, f, ShareDiscovery.tokenFor(name))
                                             onMessage(
                                                 context.getString(
                                                     if (ok) R.string.share_sent
@@ -327,3 +357,16 @@ fun TransferScreen(onBack: () -> Unit, onMessage: (String) -> Unit) {
 
 /** 取 IP 末段做设备名。 */
 private fun ipSuffix(ip: String?): String? = ip?.substringAfterLast('.')
+
+private fun createQrBitmap(content: String, size: Int = 384): Bitmap {
+    val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size)
+    val pixels = IntArray(size * size)
+    for (y in 0 until size) {
+        for (x in 0 until size) {
+            pixels[y * size + x] = if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+        }
+    }
+    return Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).apply {
+        setPixels(pixels, 0, size, 0, 0, size, size)
+    }
+}

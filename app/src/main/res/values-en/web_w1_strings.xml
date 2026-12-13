@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_more">More</string>
+    <string name="web_confirm">Confirm</string>
+    <string name="web_home">Open home page</string>
+    <string name="web_homepage">Home page URL</string>
+    <string name="web_night_mode">Web page night mode</string>
+
+    <string name="web_bookmark_add">Bookmark this page</string>
+    <string name="web_bookmark_added">Bookmark added</string>
+    <string name="web_bookmark_exists">Bookmark already exists</string>
+    <string name="web_bookmark_delete">Delete bookmark</string>
+    <string name="web_bookmarks">Bookmarks</string>
+    <string name="web_bookmarks_empty">No bookmarks. Add the current page from the web page menu.</string>
+    <string name="web_history">History</string>
+    <string name="web_history_search">Search title or URL</string>
+    <string name="web_history_clear">Clear</string>
+    <string name="web_history_empty">No browsing history</string>
+    <string name="web_history_no_results">No matching history entries</string>
+
+    <string name="web_incognito_turn_on">Turn on incognito</string>
+    <string name="web_incognito_turn_off">Turn off incognito</string>
+    <string name="web_incognito_enabled">Incognito mode enabled</string>
+    <string name="web_incognito_disabled">Incognito mode disabled</string>
+    <string name="web_incognito_active">Incognito · No history or saved tabs; cookies/cache cleared on exit</string>
+    <string name="web_incognito_summary">Switching modes closes all current tabs. Incognito does not save browsing history or tab sessions, rejects new cookies, bypasses the WebView cache, and clears cookies, cache, and site storage shared by this viewer when entering or leaving. Bookmarks and download records you explicitly create are kept.</string>
+
+    <string name="web_ua_mode">Device / user agent mode</string>
+    <string name="web_ua_mobile">Mobile</string>
+    <string name="web_ua_desktop">Desktop</string>
+    <string name="web_ua_custom">Custom</string>
+
+    <string name="web_downloads_title">Downloads</string>
+    <string name="web_downloads_empty">No download tasks</string>
+    <string name="web_download_clear_finished">Clear finished</string>
+    <string name="web_download_remove">Remove record</string>
+    <string name="web_download_cancel">Cancel</string>
+    <string name="web_download_cancelled">Cancelled</string>
+    <string name="web_download_retry">Retry</string>
+    <string name="web_download_location">Saved to: %1$s</string>
+    <string name="web_download_interrupted">Download interrupted when the app closed</string>
+    <string name="web_download_blob_retry_hint">blob/data content belongs to the original page session. Start the download again from that page.</string>
+    <string name="web_download_directory">Download directory</string>
+    <string name="web_download_default_directory">Default: system Downloads (app download directory if unavailable on older systems)</string>
+    <string name="web_download_local_directory">Local directory</string>
+    <string name="web_download_vfs_directory">VFS / remote</string>
+    <string name="web_download_use_default">Use default</string>
+    <string name="web_download_choose_directory">Choose download directory</string>
+    <string name="web_download_directory_root">Choose local storage or a configured network location</string>
+    <string name="web_download_local_storage">Internal storage</string>
+    <string name="web_download_app_directory">App download directory</string>
+    <string name="web_download_parent_directory">Parent directory</string>
+    <string name="web_download_no_subdirectories">No subdirectories; you can select the current directory</string>
+    <string name="web_download_use_directory">Use this directory</string>
+</resources>

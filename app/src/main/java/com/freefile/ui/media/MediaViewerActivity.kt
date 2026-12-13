@@ -25,10 +25,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
+import androidx.lifecycle.lifecycleScope
 import com.freefile.R
 import com.freefile.operations.FileChangeBus
 import com.freefile.ui.theme.FreeFileTheme
+import com.freefile.vfs.LocalFileMaterializer
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 画中画遥控桥：VideoPage 注册播放命令与播放状态，Activity 的 RemoteAction 触发。
@@ -64,6 +69,7 @@ class MediaViewerActivity : AppCompatActivity() {
 
     /** 画中画播放控制桥。 */
     private val pipBridge = PipPlaybackBridge()
+    private val temporaryMedia = mutableListOf<File>()
 
     /** 画中画 RemoteAction 的广播接收器：切换播放/暂停。 */
     private val pipReceiver = object : BroadcastReceiver() {
@@ -92,26 +98,52 @@ class MediaViewerActivity : AppCompatActivity() {
 
         val deletedPaths = java.util.ArrayList<String>()
 
-        setContent {
-            FreeFileTheme {
-                MediaViewerScreen(
-                    paths = paths,
-                    initialIndex = initialIndex,
-                    isInPip = isInPip,
-                    onBack = { finishWithResult(deletedPaths) },
-                    onShare = { item -> shareItem(item) },
-                    onDelete = { item -> deleteItem(item, deletedPaths) },
-                    onDetails = { item -> showDetails(item) },
-                    onOpenWith = { item -> openWith(item) },
-                    onSetWallpaper = { item -> setWallpaper(item) },
-                    onCurrentTypeChanged = { type -> currentIsVideo = type == MediaType.VIDEO },
-                    onVideoSizeChanged = { w, h ->
-                        videoWidth = w
-                        videoHeight = h
-                    },
-                    onEnterPip = { enterPip() },
-                    pipBridge = pipBridge
-                )
+        lifecycleScope.launch {
+            val resolved = runCatching {
+                withContext(Dispatchers.IO) {
+                    paths.map { path ->
+                        when {
+                            path.startsWith("file://") -> android.net.Uri.parse(path).path ?: path
+                            LocalFileMaterializer.requiresLocalFile(path) -> {
+                                LocalFileMaterializer.materialize(
+                                    this@MediaViewerActivity,
+                                    path,
+                                    "media-viewer"
+                                ).also(temporaryMedia::add).absolutePath
+                            }
+                            else -> path
+                        }
+                    }
+                }
+            }
+            val resolvedPaths = resolved.getOrElse {
+                toast(getString(R.string.media_open_failed) + ": " + (it.message ?: ""))
+                finish()
+                return@launch
+            }
+            setContent {
+                FreeFileTheme {
+                    MediaViewerScreen(
+                        paths = resolvedPaths,
+                        initialIndex = initialIndex,
+                        isInPip = isInPip,
+                        shareAllEnabled = intent.getBooleanExtra(EXTRA_SHARE_ALL, false),
+                        onBack = { finishWithResult(deletedPaths) },
+                        onShare = { item -> shareItem(item) },
+                        onShareAll = { items -> shareItems(items) },
+                        onDelete = { item -> deleteItem(item, deletedPaths) },
+                        onDetails = { item -> showDetails(item) },
+                        onOpenWith = { item -> openWith(item) },
+                        onSetWallpaper = { item -> setWallpaper(item) },
+                        onCurrentTypeChanged = { type -> currentIsVideo = type == MediaType.VIDEO },
+                        onVideoSizeChanged = { w, h ->
+                            videoWidth = w
+                            videoHeight = h
+                        },
+                        onEnterPip = { enterPip() },
+                        pipBridge = pipBridge
+                    )
+                }
             }
         }
     }
@@ -125,6 +157,8 @@ class MediaViewerActivity : AppCompatActivity() {
         }
         pipBridge.togglePlayback = null
         pipBridge.onPlaybackStateChanged = null
+        temporaryMedia.forEach { it.delete() }
+        temporaryMedia.clear()
         super.onDestroy()
     }
 
@@ -207,20 +241,30 @@ class MediaViewerActivity : AppCompatActivity() {
         finish()
     }
 
-    private fun shareItem(item: MediaItem) {
-        val file = item.path?.let { File(it) }
-        if (file == null || !file.exists()) {
+    private fun shareItem(item: MediaItem) = shareItems(listOf(item))
+
+    private fun shareItems(items: List<MediaItem>) {
+        val files = items.mapNotNull { item -> item.path?.let(::File) }.filter(File::exists)
+        if (files.size != items.size || files.isEmpty()) {
             toast(getString(R.string.media_open_failed))
             return
         }
-        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = item.mimeType ?: "application/octet-stream"
-            putExtra(Intent.EXTRA_STREAM, uri)
+        val uris = ArrayList(
+            files.map { FileProvider.getUriForFile(this, "$packageName.fileprovider", it) }
+        )
+        val mimeTypes = items.map { it.mimeType ?: "application/octet-stream" }.distinct()
+        val intent = if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND).apply { putExtra(Intent.EXTRA_STREAM, uris.first()) }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            }
+        }.apply {
+            type = if (mimeTypes.size == 1) mimeTypes.first() else "*/*"
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {
-            startActivity(Intent.createChooser(intent, item.title))
+            startActivity(Intent.createChooser(intent, items.firstOrNull()?.title))
         } catch (e: Exception) {
             toast(getString(R.string.msg_no_app))
         }
@@ -405,6 +449,7 @@ class MediaViewerActivity : AppCompatActivity() {
         const val EXTRA_FILE_PATHS = "media_file_paths"
         const val EXTRA_INITIAL_INDEX = "media_initial_index"
         const val EXTRA_DELETED_PATHS = "media_deleted_paths"
+        const val EXTRA_SHARE_ALL = "media_share_all"
 
         private const val ACTION_PIP_CONTROL = "com.freefile.media.pip.CONTROL"
         private const val EXTRA_PIP_CONTROL = "pip_control"

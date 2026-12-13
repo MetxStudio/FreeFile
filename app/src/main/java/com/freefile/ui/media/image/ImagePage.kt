@@ -1,5 +1,6 @@
 package com.freefile.ui.media.image
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
@@ -33,11 +34,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.SubcomposeAsyncImage
 import com.freefile.R
 import com.freefile.ui.media.MediaActionRowHeight
 import com.freefile.ui.media.MediaItem
 import com.freefile.ui.media.zoomPanGestures
+import com.davemorrissey.labs.subscaleview.ImageSource
+import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
+import java.io.File
 
 /**
  * 图片页：Coil 加载（全局 ImageLoader 支持 GIF / 动态 WebP）。
@@ -55,13 +60,42 @@ fun ImagePage(
     var rotation by remember(item.uri) { mutableFloatStateOf(0f) }
     // 点击重试时 +1，key 变化会重建图片请求
     var retryToken by remember(item.uri) { mutableIntStateOf(0) }
+    val needsTiling = remember(item.uri) {
+        val path = item.path ?: return@remember false
+        val ext = File(path).extension.lowercase()
+        if (ext in setOf("gif", "webp", "svg")) return@remember false
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, options)
+        val pixels = options.outWidth.toLong() * options.outHeight.toLong()
+        options.outHeight > 4096 && options.outHeight > options.outWidth * 3 || pixels > 24_000_000L
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
-        key(retryToken) {
-            SubcomposeAsyncImage(
+        if (needsTiling) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    SubsamplingScaleImageView(ctx).apply {
+                        setImage(ImageSource.uri(item.uri))
+                        setOnClickListener { onTap() }
+                        setDoubleTapZoomScale(2.5f)
+                        maxScale = 5f
+                    }
+                },
+                update = { view ->
+                    view.orientation = if (rotation == 0f) {
+                        SubsamplingScaleImageView.ORIENTATION_USE_EXIF
+                    } else {
+                        rotation.toInt()
+                    }
+                }
+            )
+        } else {
+            key(retryToken) {
+                SubcomposeAsyncImage(
                 model = item.uri,
                 contentDescription = item.title,
                 contentScale = ContentScale.Fit,
@@ -120,7 +154,8 @@ fun ImagePage(
                         }
                     }
                 }
-            )
+                )
+            }
         }
         // 旋转按钮（右下角悬浮，上移避让外层底部操作栏）
         Surface(

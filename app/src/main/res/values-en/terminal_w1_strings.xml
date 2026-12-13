@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="terminal_w1_settings">Terminal settings</string>
+    <string name="terminal_w1_font_size">Font size: %1$d sp</string>
+    <string name="terminal_w1_palette">Terminal palette</string>
+    <string name="terminal_w1_palette_classic">Classic dark</string>
+    <string name="terminal_w1_palette_light">Light</string>
+    <string name="terminal_w1_palette_solarized">Solarized Dark</string>
+    <string name="terminal_w1_palette_gruvbox">Gruvbox Dark</string>
+    <string name="terminal_w1_shortcut_bar">Shortcut bar</string>
+    <string name="terminal_w1_shortcut_bar_hint">Hide the bar or choose individual keys to display</string>
+    <string name="terminal_w1_shortcut_keys">Key configuration</string>
+    <string name="terminal_w1_reset_defaults">Reset defaults</string>
+    <string name="terminal_w1_process_restore_notice">Leaving this page does not stop shells. If Android kills the app process, only command history, settings, and output snapshots are restored—not the original processes or the same shells.</string>
+
+    <string name="terminal_w1_identity_title">Execution identity</string>
+    <string name="terminal_w1_current_identity">Current tab: %1$s</string>
+    <string name="terminal_w1_identity_description">Switching identity creates and selects an independent session. It does not claim to change the existing process and does not close the current tab.</string>
+    <string name="terminal_w1_identity_normal">Normal shell</string>
+    <string name="terminal_w1_identity_root">Root shell</string>
+    <string name="terminal_w1_identity_shizuku">Shizuku shell</string>
+    <string name="terminal_w1_identity_checking">Checking permission and starting the session…</string>
+    <string name="terminal_w1_identity_created">Started: %1$s</string>
+    <string name="terminal_w1_identity_failed">Unable to start terminal session</string>
+    <string name="terminal_w1_root_unavailable">Root is unavailable: no authorized su was detected</string>
+    <string name="terminal_w1_shizuku_not_running">Shizuku is unavailable: service not connected. Start Shizuku first.</string>
+    <string name="terminal_w1_shizuku_version">Shizuku is too old: remote shell requires API 10 or newer</string>
+    <string name="terminal_w1_shizuku_permission_required">Shizuku permission is required. Permission was requested; select Shizuku shell again after granting it.</string>
+    <string name="terminal_w1_shizuku_permission_granted">Shizuku granted. Select Shizuku shell again to start it.</string>
+    <string name="terminal_w1_shizuku_permission_denied">Shizuku permission denied; no session was created</string>
+    <string name="terminal_w1_shizuku_pipe_note">Uses a real remote Shizuku sh. newProcess is a hidden API and its pipe mode has no native PTY, so full-screen interactive programs and job control may be limited.</string>
+
+    <string name="terminal_w1_copied">Terminal text copied</string>
+    <string name="terminal_w1_no_text_to_copy">There is no terminal text to copy</string>
+    <string name="terminal_w1_clipboard_empty">Clipboard is empty, or the current session has ended</string>
+    <string name="terminal_w1_snapshot_notice">This is a read-only output snapshot from before the process restart, not the original shell. A new session inherits this tab’s history, but its environment, working directory, and running state are not restored.</string>
+    <string name="terminal_w1_snapshot_empty">No visible output was saved.</string>
+    <string name="terminal_w1_new_shell">New shell</string>
+    <string name="terminal_w1_session_finished">Session ended (output retained)</string>
+    <string name="terminal_w1_session_snapshot">Read-only snapshot</string>
+</resources>

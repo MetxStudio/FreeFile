@@ -21,7 +21,7 @@ object ShareClient {
         .build()
 
     /** 上传文件到目标设备。 */
-    suspend fun upload(host: String, port: Int, file: File): Pair<Boolean, String> =
+    suspend fun upload(host: String, port: Int, file: File, token: String = ""): Pair<Boolean, String> =
         withContext(Dispatchers.IO) {
             try {
                 val body = MultipartBody.Builder().setType(MultipartBody.FORM)
@@ -31,7 +31,7 @@ object ShareClient {
                     )
                     .build()
                 val req = Request.Builder()
-                    .url("http://$host:$port/upload")
+                    .url("http://$host:$port/upload?token=" + java.net.URLEncoder.encode(token, "UTF-8"))
                     .post(body)
                     .build()
                 http.newCall(req).execute().use { resp ->
@@ -48,12 +48,13 @@ object ShareClient {
         }
 
     /** 从目标设备下载文件到 inbox。 */
-    suspend fun download(host: String, port: Int, name: String, destDir: File): Pair<Boolean, String> =
+    suspend fun download(host: String, port: Int, name: String, destDir: File, token: String = ""): Pair<Boolean, String> =
         withContext(Dispatchers.IO) {
             try {
                 val req = Request.Builder()
                     .url("http://$host:$port/download?n=" +
-                        java.net.URLEncoder.encode(name, "UTF-8"))
+                        java.net.URLEncoder.encode(name, "UTF-8") + "&token=" +
+                        java.net.URLEncoder.encode(token, "UTF-8"))
                     .build()
                 http.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use false to "HTTP ${resp.code}"
@@ -77,6 +78,6 @@ object ShareClient {
             .filterIsInstance<java.net.Inet4Address>()
             .filter { !it.isLoopbackAddress }
             .map { it.hostAddress }
-            .firstOrNull { it != null && it.startsWith("192.168.") || it!!.startsWith("10.") || it.startsWith("172.") }
+            .firstOrNull { it != null && (it.startsWith("192.168.") || it.startsWith("10.") || it.startsWith("172.")) }
     }.getOrNull()
 }

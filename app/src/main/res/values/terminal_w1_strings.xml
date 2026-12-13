@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="terminal_w1_settings">终端设置</string>
+    <string name="terminal_w1_font_size">字体大小：%1$d sp</string>
+    <string name="terminal_w1_palette">终端配色</string>
+    <string name="terminal_w1_palette_classic">经典深色</string>
+    <string name="terminal_w1_palette_light">明亮</string>
+    <string name="terminal_w1_palette_solarized">Solarized Dark</string>
+    <string name="terminal_w1_palette_gruvbox">Gruvbox Dark</string>
+    <string name="terminal_w1_shortcut_bar">快捷键栏</string>
+    <string name="terminal_w1_shortcut_bar_hint">可隐藏整栏，并逐项选择需要显示的按键</string>
+    <string name="terminal_w1_shortcut_keys">按键配置</string>
+    <string name="terminal_w1_reset_defaults">恢复默认</string>
+    <string name="terminal_w1_process_restore_notice">切走页面不会结束 shell。应用进程被系统杀死后，只恢复命令历史、设置和输出快照，不恢复原进程或同一 shell。</string>
+
+    <string name="terminal_w1_identity_title">执行身份</string>
+    <string name="terminal_w1_current_identity">当前标签：%1$s</string>
+    <string name="terminal_w1_identity_description">切换身份会新建并选中独立会话，不会冒充修改现有进程，也不会关闭当前标签。</string>
+    <string name="terminal_w1_identity_normal">普通 shell</string>
+    <string name="terminal_w1_identity_root">Root shell</string>
+    <string name="terminal_w1_identity_shizuku">Shizuku shell</string>
+    <string name="terminal_w1_identity_checking">正在检测权限并启动会话…</string>
+    <string name="terminal_w1_identity_created">已启动：%1$s</string>
+    <string name="terminal_w1_identity_failed">终端会话启动失败</string>
+    <string name="terminal_w1_root_unavailable">Root 不可用：未检测到已授权的 su</string>
+    <string name="terminal_w1_shizuku_not_running">Shizuku 不可用：服务未连接，请先启动 Shizuku</string>
+    <string name="terminal_w1_shizuku_version">Shizuku 版本过低：远程 shell 需要 API 10 或更高版本</string>
+    <string name="terminal_w1_shizuku_permission_required">需要 Shizuku 授权；已请求权限，授权后请再次选择 Shizuku shell</string>
+    <string name="terminal_w1_shizuku_permission_granted">Shizuku 已授权，请再次选择 Shizuku shell</string>
+    <string name="terminal_w1_shizuku_permission_denied">Shizuku 授权被拒绝，未创建会话</string>
+    <string name="terminal_w1_shizuku_pipe_note">使用真实 Shizuku 远程 sh；newProcess 为隐藏 API，管道模式没有原生 PTY，交互式全屏程序和作业控制可能受限</string>
+
+    <string name="terminal_w1_copied">终端文本已复制</string>
+    <string name="terminal_w1_no_text_to_copy">当前没有可复制的终端文本</string>
+    <string name="terminal_w1_clipboard_empty">剪贴板为空，或当前会话已结束</string>
+    <string name="terminal_w1_snapshot_notice">这是进程重启后的只读输出快照，不是原来的 shell。新建会话会继承此标签历史，但环境、工作目录和运行状态不会恢复。</string>
+    <string name="terminal_w1_snapshot_empty">没有保存到可见输出。</string>
+    <string name="terminal_w1_new_shell">新建 shell</string>
+    <string name="terminal_w1_session_finished">会话已结束（输出已保留）</string>
+    <string name="terminal_w1_session_snapshot">只读快照</string>
+</resources>

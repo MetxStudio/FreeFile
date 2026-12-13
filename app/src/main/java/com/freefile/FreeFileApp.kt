@@ -111,6 +111,8 @@ class FreeFileApp : VirtualBoxApp(), ImageLoaderFactory {
         Log.d(TAG, "onCreate: PermissionManager ready, init done")
         // 恢复搜索索引就绪状态（Room 中已有数据则标记为 Ready，避免重启后显示未就绪）
         CoroutineScope(Dispatchers.IO).launch { SearchEngine.restoreIndexState(this@FreeFileApp) }
+        // 恢复上次中断的传输任务（标记为可重试）
+        com.freefile.operations.TransferManager.init()
     }
 
     companion object {

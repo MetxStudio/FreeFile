@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rich_editor_w1_visual">Visual</string>
+    <string name="rich_editor_w1_source">HTML source</string>
+    <string name="rich_editor_w1_preview">Preview</string>
+    <string name="rich_editor_w1_bold">Bold</string>
+    <string name="rich_editor_w1_italic">Italic</string>
+    <string name="rich_editor_w1_underline">Underline</string>
+    <string name="rich_editor_w1_strikethrough">Strikethrough</string>
+    <string name="rich_editor_w1_bullet_list">Bulleted list</string>
+    <string name="rich_editor_w1_ordered_list">Numbered list</string>
+    <string name="rich_editor_w1_inline_code">Inline code</string>
+    <string name="rich_editor_w1_insert_image">Insert local image</string>
+    <string name="rich_editor_w1_insert_table">Insert table</string>
+    <string name="rich_editor_w1_table_rows">Rows</string>
+    <string name="rich_editor_w1_table_columns">Columns</string>
+    <string name="rich_editor_w1_table_invalid">Rows and columns must be between 1 and 20</string>
+    <string name="rich_editor_w1_table_add_row">Insert row below</string>
+    <string name="rich_editor_w1_table_remove_row">Delete current row</string>
+    <string name="rich_editor_w1_table_add_column">Insert column on right</string>
+    <string name="rich_editor_w1_table_remove_column">Delete current column</string>
+    <string name="rich_editor_w1_table_delete">Delete table</string>
+    <string name="rich_editor_w1_no_table">Place the cursor inside a table first</string>
+    <string name="rich_editor_w1_undo">Undo</string>
+    <string name="rich_editor_w1_redo">Redo</string>
+    <string name="rich_editor_w1_find_replace">Find and replace</string>
+    <string name="rich_editor_w1_find">Find</string>
+    <string name="rich_editor_w1_replace">Replace with</string>
+    <string name="rich_editor_w1_find_next">Next</string>
+    <string name="rich_editor_w1_replace_current">Replace</string>
+    <string name="rich_editor_w1_replace_all">Replace all</string>
+    <string name="rich_editor_w1_match_status">%1$d of %2$d</string>
+    <string name="rich_editor_w1_no_match">No matches found</string>
+    <string name="rich_editor_w1_replaced_count">Replaced %1$d occurrences</string>
+    <string name="rich_editor_w1_close_find">Close find</string>
+    <string name="rich_editor_w1_image_too_large">Images larger than 8 MB cannot be inserted</string>
+    <string name="rich_editor_w1_image_failed">Could not read image: %1$s</string>
+    <string name="rich_editor_w1_image_inserted">Image embedded in HTML</string>
+    <string name="rich_editor_w1_file_too_large">The file is larger than 2 MB. Its contents were not loaded and read-only protection is enabled; editing and saving are disabled.</string>
+    <string name="rich_editor_w1_large_file_badge">Read-only protection (over 2 MB)</string>
+    <string name="rich_editor_w1_visual_only">Switch to visual editing first</string>
+    <string name="rich_editor_w1_content_sync_failed">Could not synchronize edited content; try again</string>
+    <string name="rich_editor_w1_source_hint">Edit the complete HTML document</string>
+</resources>

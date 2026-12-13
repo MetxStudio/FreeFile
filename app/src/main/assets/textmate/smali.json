@@ -1,0 +1,85 @@
+{
+  "name": "Smali",
+  "scopeName": "source.smali",
+  "fileTypes": ["smali"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#annotations" },
+    { "include": "#directives" },
+    { "include": "#labels" },
+    { "include": "#access-flags" },
+    { "include": "#registers" },
+    { "include": "#member-refs" },
+    { "include": "#types" },
+    { "include": "#numbers" },
+    { "include": "#instructions" }
+  ],
+  "repository": {
+    "comments": {
+      "match": "#.*$",
+      "name": "comment.line.number-sign.smali"
+    },
+    "strings": {
+      "begin": "\"",
+      "end": "\"",
+      "name": "string.quoted.double.smali",
+      "patterns": [
+        {
+          "match": "\\\\.",
+          "name": "constant.character.escape.smali"
+        }
+      ]
+    },
+    "annotations": {
+      "match": "@L[\\w/$]+;",
+      "name": "storage.type.annotation.smali"
+    },
+    "directives": {
+      "patterns": [
+        {
+          "match": "^\\s*(\\.end\\s+)(method|annotation|subannotation|field|packed-switch|sparse-switch|array-data)\\b",
+          "captures": {
+            "1": { "name": "keyword.control.directive.smali" },
+            "2": { "name": "keyword.control.directive.smali" }
+          }
+        },
+        {
+          "match": "^\\s*\\.[\\w-]+",
+          "name": "keyword.control.directive.smali"
+        }
+      ]
+    },
+    "labels": {
+      "match": "^\\s*:[\\w$]+",
+      "name": "entity.name.label.smali"
+    },
+    "access-flags": {
+      "match": "\\b(public|private|protected|static|final|synchronized|volatile|transient|bridge|varargs|native|abstract|strictfp|synthetic|interface|enum|annotation|constructor|declared-synchronized)\\b",
+      "name": "storage.modifier.smali"
+    },
+    "registers": {
+      "match": "\\b[vp]\\d+\\b",
+      "name": "variable.parameter.register.smali"
+    },
+    "member-refs": {
+      "match": "(->)([\\w$<>]+)",
+      "captures": {
+        "1": { "name": "punctuation.separator.smali" },
+        "2": { "name": "entity.name.function.smali" }
+      }
+    },
+    "types": {
+      "match": "(?:L[\\w/$]+;|\\[*(?:V|Z|B|S|C|I|J|F|D))\\b",
+      "name": "storage.type.class.smali"
+    },
+    "numbers": {
+      "match": "\\b-?(?:0x[0-9a-fA-F]+|\\d+(?:\\.\\d+)?(?:[LlFfDdSsBbTt])?)\\b",
+      "name": "constant.numeric.smali"
+    },
+    "instructions": {
+      "match": "^\\s*([a-z][a-z0-9/-]*)\\b",
+      "name": "keyword.operator.instruction.smali"
+    }
+  }
+}

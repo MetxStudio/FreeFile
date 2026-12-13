@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_w1_brightness">亮度</string>
+    <string name="video_w1_volume">音量</string>
+</resources>

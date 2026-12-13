@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import org.apache.commons.net.ftp.FTP
 import org.apache.commons.net.ftp.FTPClient
 import org.apache.commons.net.ftp.FTPFile
+import org.apache.commons.net.ftp.FTPSClient
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -17,16 +18,30 @@ import java.io.OutputStream
  */
 class FtpClient(private val loc: NetworkLocation) : RemoteClient {
 
-    private fun connect(): FTPClient = FTPClient().apply {
-        connectTimeout = 15000
-        connect(loc.host, loc.port)
-        enterLocalPassiveMode()
-        setControlEncoding("UTF-8")
-        if (!login(loc.username.ifEmpty { "anonymous" }, loc.password)) {
-            throw VfsException("FTP 登录失败: ${replyString}")
+    private fun connect(): FTPClient {
+        val ftp = if (loc.type == RemoteTypes.FTPS) FTPSClient(loc.port == 990) else FTPClient()
+        ftp.connectTimeout = 15_000
+        ftp.defaultTimeout = 15_000
+        ftp.setControlEncoding("UTF-8")
+        ftp.connect(loc.host, loc.port)
+        ftp.soTimeout = 30_000
+        try {
+            // FTPSClient 在 connect 时已自动完成显式/隐式 TLS 协商。
+            if (!ftp.login(loc.username.ifEmpty { "anonymous" }, loc.password)) {
+                throw VfsException("FTP 登录失败: ${ftp.replyString}")
+            }
+            if (ftp is FTPSClient) {
+                ftp.execPBSZ(0)
+                ftp.execPROT("P")
+            }
+            ftp.enterLocalPassiveMode()
+            runCatching { ftp.sendCommand("OPTS UTF8 ON") }
+            ftp.setFileType(FTP.BINARY_FILE_TYPE)
+            return ftp
+        } catch (e: Exception) {
+            runCatching { ftp.disconnect() }
+            throw e
         }
-        try { sendCommand("OPTS UTF8 ON") } catch (_: Exception) {}
-        setFileType(FTP.BINARY_FILE_TYPE)
     }
 
     private suspend fun <T> withFtp(block: suspend (FTPClient) -> T): T = withContext(Dispatchers.IO) {
@@ -95,8 +110,11 @@ class FtpClient(private val loc: NetworkLocation) : RemoteClient {
         }
     }
 
-    override fun read(path: String): InputStream {
+    override fun read(path: String): InputStream = read(path, 0L)
+
+    override fun read(path: String, offset: Long): InputStream {
         val ftp = connect()
+        if (offset > 0L) ftp.restartOffset = offset
         val stream = ftp.retrieveFileStream(remotePath(path))
             ?: run {
                 try { ftp.logout(); ftp.disconnect() } catch (_: Exception) {}

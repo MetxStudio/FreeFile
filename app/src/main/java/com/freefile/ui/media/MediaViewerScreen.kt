@@ -75,8 +75,10 @@ fun MediaViewerScreen(
     paths: List<String>,
     initialIndex: Int = 0,
     isInPip: Boolean = false,
+    shareAllEnabled: Boolean = false,
     onBack: () -> Unit,
     onShare: (MediaItem) -> Unit,
+    onShareAll: (List<MediaItem>) -> Unit = {},
     onDelete: (MediaItem) -> Boolean,
     onDetails: (MediaItem) -> Unit,
     onOpenWith: (MediaItem) -> Unit,
@@ -109,6 +111,12 @@ fun MediaViewerScreen(
     // 仅解析当前页的元数据（标题/大小/类型）
     val current = remember(currentIndex, pathList) {
         pathList.getOrNull(currentIndex)?.let { MediaItem.fromPath(it) }
+    }
+
+    // 音频队列：过滤出目录内全部音频，供后台连续播放与通知栏切歌
+    val audioQueue = remember(pathList) {
+        pathList.filter { MediaItem.typeOf(File(it).extension) == MediaType.AUDIO }
+            .map { MediaItem.fromPath(it) }
     }
 
     // 通知 Activity 当前媒体类型（用于 Home 键判断是否进入 PiP）
@@ -165,6 +173,8 @@ fun MediaViewerScreen(
                 MediaType.AUDIO -> AudioPage(
                     item = item,
                     isActive = page == currentIndex,
+                    queue = audioQueue,
+                    queueIndex = audioQueue.indexOfFirst { it.path == item.path }.coerceAtLeast(0),
                     onPrevious = {
                         if (page > 0) scope.launch { pagerState.animateScrollToPage(page - 1) }
                     },
@@ -238,8 +248,15 @@ fun MediaViewerScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ActionButton(icon = Icons.Rounded.Share, label = stringResource(R.string.media_share)) {
-                    current?.let(onShare)
+                ActionButton(
+                    icon = Icons.Rounded.Share,
+                    label = stringResource(if (shareAllEnabled) R.string.media_share_all else R.string.media_share)
+                ) {
+                    if (shareAllEnabled) {
+                        onShareAll(pathList.map { MediaItem.fromPath(it) })
+                    } else {
+                        current?.let(onShare)
+                    }
                 }
                 ActionButton(icon = Icons.Rounded.Info, label = stringResource(R.string.media_details)) {
                     current?.let(onDetails)

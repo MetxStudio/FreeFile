@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rich_editor_w1_visual">可视化</string>
+    <string name="rich_editor_w1_source">HTML 源码</string>
+    <string name="rich_editor_w1_preview">预览</string>
+    <string name="rich_editor_w1_bold">加粗</string>
+    <string name="rich_editor_w1_italic">斜体</string>
+    <string name="rich_editor_w1_underline">下划线</string>
+    <string name="rich_editor_w1_strikethrough">删除线</string>
+    <string name="rich_editor_w1_bullet_list">无序列表</string>
+    <string name="rich_editor_w1_ordered_list">有序列表</string>
+    <string name="rich_editor_w1_inline_code">行内代码</string>
+    <string name="rich_editor_w1_insert_image">插入本地图片</string>
+    <string name="rich_editor_w1_insert_table">插入表格</string>
+    <string name="rich_editor_w1_table_rows">行数</string>
+    <string name="rich_editor_w1_table_columns">列数</string>
+    <string name="rich_editor_w1_table_invalid">表格行列数须为 1～20</string>
+    <string name="rich_editor_w1_table_add_row">在下方插入行</string>
+    <string name="rich_editor_w1_table_remove_row">删除当前行</string>
+    <string name="rich_editor_w1_table_add_column">在右侧插入列</string>
+    <string name="rich_editor_w1_table_remove_column">删除当前列</string>
+    <string name="rich_editor_w1_table_delete">删除表格</string>
+    <string name="rich_editor_w1_no_table">请先将光标放入表格中</string>
+    <string name="rich_editor_w1_undo">撤销</string>
+    <string name="rich_editor_w1_redo">重做</string>
+    <string name="rich_editor_w1_find_replace">查找替换</string>
+    <string name="rich_editor_w1_find">查找内容</string>
+    <string name="rich_editor_w1_replace">替换为</string>
+    <string name="rich_editor_w1_find_next">下一个</string>
+    <string name="rich_editor_w1_replace_current">替换</string>
+    <string name="rich_editor_w1_replace_all">全部替换</string>
+    <string name="rich_editor_w1_match_status">第 %1$d / %2$d 处</string>
+    <string name="rich_editor_w1_no_match">未找到匹配内容</string>
+    <string name="rich_editor_w1_replaced_count">已替换 %1$d 处</string>
+    <string name="rich_editor_w1_close_find">关闭查找</string>
+    <string name="rich_editor_w1_image_too_large">图片超过 8 MB，无法插入</string>
+    <string name="rich_editor_w1_image_failed">图片读取失败：%1$s</string>
+    <string name="rich_editor_w1_image_inserted">图片已嵌入 HTML</string>
+    <string name="rich_editor_w1_file_too_large">文件超过 2 MB，已拒绝载入编辑内容并启用只读保护，不能编辑或保存。</string>
+    <string name="rich_editor_w1_large_file_badge">只读保护（超过 2 MB）</string>
+    <string name="rich_editor_w1_visual_only">请切换到可视化编辑模式</string>
+    <string name="rich_editor_w1_content_sync_failed">无法同步编辑内容，请重试</string>
+    <string name="rich_editor_w1_source_hint">编辑完整 HTML 文档</string>
+</resources>

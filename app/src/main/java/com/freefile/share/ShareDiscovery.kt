@@ -25,6 +25,7 @@ object ShareDiscovery {
 
     private var jmdns: JmDNS? = null
     private val discovered = LinkedHashMap<String, Pair<String, Int>>() // name → (host, port)
+    private val accessTokens = mutableMapOf<String, String>()
 
     /** 本机标识（注册时设置），用于过滤自发现。 */
     private var localDeviceName: String? = null
@@ -58,18 +59,22 @@ object ShareDiscovery {
             }
             synchronized(discovered) {
                 discovered[name] = host.hostAddress to info.port
+                accessTokens[name] = info.getPropertyString("token").orEmpty()
             }
             onDeviceAdded?.invoke(name, host.hostAddress, info.port)
         }
 
         override fun serviceRemoved(event: ServiceEvent) {
-            synchronized(discovered) { discovered.remove(event.name) }
+            synchronized(discovered) {
+                discovered.remove(event.name)
+                accessTokens.remove(event.name)
+            }
             onDeviceRemoved?.invoke(event.name)
         }
     }
 
     /** 注册本机快传服务并开始发现。 */
-    fun registerAndDiscover(deviceName: String, port: Int) = withContextIfNeeded {
+    fun registerAndDiscover(deviceName: String, port: Int, accessToken: String = "") = withContextIfNeeded {
         // 记录本机标识，用于 serviceResolved 过滤自连
         localDeviceName = deviceName
         localAddressSet.clear()
@@ -87,7 +92,12 @@ object ShareDiscovery {
         val j = JmDNS.create(addr, deviceName)
         jmdns = j
         val info = ServiceInfo.create(
-            SERVICE_TYPE, deviceName, port, "FreeFile LAN Share"
+            SERVICE_TYPE,
+            deviceName,
+            port,
+            0,
+            0,
+            mapOf("token" to accessToken)
         )
         j.registerService(info)
         j.addServiceListener(SERVICE_TYPE, listener)
@@ -107,7 +117,10 @@ object ShareDiscovery {
                 Log.w(TAG, "jmdns.close failed", e)
             }
             jmdns = null
-            synchronized(discovered) { discovered.clear() }
+            synchronized(discovered) {
+                discovered.clear()
+                accessTokens.clear()
+            }
             localDeviceName = null
             localAddressSet.clear()
             Log.d(TAG, "unregister done")
@@ -117,6 +130,8 @@ object ShareDiscovery {
     /** 当前发现的设备快照。 */
     fun devices(): Map<String, Pair<String, Int>> =
         synchronized(discovered) { LinkedHashMap(discovered) }
+
+    fun tokenFor(name: String): String = synchronized(discovered) { accessTokens[name].orEmpty() }
 
     private inline fun withContextIfNeeded(crossinline block: () -> Unit) {
         // mDNS 注册需要网络 IO，交给后台线程（内部自有线程池会阻塞启动，这里独立线程）

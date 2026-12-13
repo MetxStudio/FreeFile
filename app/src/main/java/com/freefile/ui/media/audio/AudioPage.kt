@@ -45,9 +45,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
 import com.freefile.ui.media.MediaActionRowHeight
 import com.freefile.ui.media.MediaItem
 import kotlinx.coroutines.Dispatchers
@@ -62,8 +60,11 @@ private data class AudioMeta(
 )
 
 /**
- * 音频页：ExoPlayer 播放，自定义 Compose 控件。
- *  - 上一首/下一首由调用方控制（切换 HorizontalPager）；切走时暂停
+ * 音频页：复用全局 [AudioPlayerController]（MediaSessionService 后台播放）。
+ *  - 切页不再新建/释放播放器、不再暂停；息屏/切应用/退出查看器可持续播放
+ *  - 支持目录队列（[queue]/[queueIndex]），通知栏可切歌、连续播放
+ *  - 进度记忆由 controller 持久化，重进可续播
+ *  - 上一首/下一首由调用方控制（切换 HorizontalPager）
  *  - 后台读取内嵌封面与艺术家/专辑信息
  *  - 单击内容区通过 [onTap] 切换外层沉浸工具栏
  */
@@ -71,33 +72,45 @@ private data class AudioMeta(
 fun AudioPage(
     item: MediaItem,
     isActive: Boolean = true,
+    queue: List<MediaItem>? = null,
+    queueIndex: Int = 0,
     onPrevious: () -> Unit = {},
     onNext: () -> Unit = {},
     onTap: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val player = remember(item.uri) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(ExoMediaItem.fromUri(item.uri))
-            prepare()
-        }
-    }
+    var player by remember { mutableStateOf<Player?>(null) }
 
     var isPlaying by remember { mutableStateOf(false) }
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var meta by remember(item.uri) { mutableStateOf<AudioMeta?>(null) }
 
-    DisposableEffect(item.uri) {
+    // 连接全局后台播放器（同一实例，切页不销毁）
+    LaunchedEffect(Unit) {
+        AudioPlayerController.withController { player = it }
+    }
+
+    DisposableEffect(player) {
+        val p = player ?: return@DisposableEffect onDispose { }
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
         }
-        player.addListener(listener)
+        p.addListener(listener)
+        isPlaying = p.isPlaying
         onDispose {
-            player.removeListener(listener)
-            player.release()
+            p.removeListener(listener)
+        }
+    }
+
+    // 当前页激活时接管播放（同一首不重启、不暂停）
+    LaunchedEffect(isActive, item.uri, player) {
+        if (isActive && player != null) {
+            val q = queue ?: listOf(item)
+            val idx = if (queue != null) queueIndex else 0
+            AudioPlayerController.playQueue(q, idx)
         }
     }
 
@@ -126,16 +139,12 @@ fun AudioPage(
         meta = result
     }
 
-    // 切走时暂停，避免后台继续播放
-    LaunchedEffect(isActive) {
-        if (!isActive) player.pause()
-    }
-
-    // 周期刷新播放进度
-    LaunchedEffect(item.uri) {
+    // 周期刷新播放进度（player 未就绪时保持 0）
+    LaunchedEffect(player) {
+        val p = player ?: return@LaunchedEffect
         while (true) {
-            duration = player.duration.coerceAtLeast(0L)
-            position = player.currentPosition.coerceAtLeast(0L)
+            duration = p.duration.coerceAtLeast(0L)
+            position = p.currentPosition.coerceAtLeast(0L)
             delay(500)
         }
     }
@@ -201,7 +210,7 @@ fun AudioPage(
         Slider(
             value = if (duration > 0) position.toFloat() / duration.toFloat() else 0f,
             onValueChange = { fraction ->
-                if (duration > 0) player.seekTo((fraction * duration).toLong())
+                if (duration > 0) player?.seekTo((fraction * duration).toLong())
             },
             modifier = Modifier.fillMaxWidth()
         )
@@ -224,7 +233,7 @@ fun AudioPage(
             }
             Spacer(Modifier.width(16.dp))
             IconButton(onClick = {
-                if (player.isPlaying) player.pause() else player.play()
+                player?.let { if (it.isPlaying) it.pause() else it.play() }
             }) {
                 Icon(
                     if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,

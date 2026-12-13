@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Build
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
@@ -13,6 +14,7 @@ import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 
@@ -100,14 +102,15 @@ fun createTabWebView(
     tabId: Long,
     initialUrl: String,
     settings: WebSettingsStore,
-    callbacks: WebTabCallbacks
+    callbacks: WebTabCallbacks,
+    incognito: Boolean = false
 ): WebView {
     return WebView(context).apply {
-        applySettings(this, settings)
+        applySettings(this, settings, incognito)
 
-        // Cookie：bing 等站点的重定向链依赖 Cookie 会话
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        // Cookie：普通模式保留会话；无痕模式禁止新 Cookie，并在模式切换时统一清理。
+        CookieManager.getInstance().setAcceptCookie(!incognito)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, !incognito)
 
         // blob:/data: 下载保存桥（页面脚本生成文件时使用）
         addJavascriptInterface(WebDownloadBridge(context), "FreeFileDownload")
@@ -156,6 +159,7 @@ fun createTabWebView(
                 if (url?.startsWith("javascript:") != true) {
                     view.evaluateJavascript(WebDownloads.HOOK_JS, null)
                 }
+                if (settings.nightMode) applyNightMode(view, true)
                 callbacks.onPageFinished(
                     tabId, url ?: "", view.canGoBack(), view.canGoForward()
                 )
@@ -262,9 +266,19 @@ fun createTabWebView(
     }
 }
 
-/** 把持久化的设置应用到 WebView。 */
+private val defaultUserAgents = java.util.WeakHashMap<WebView, String>()
+private const val DESKTOP_USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+/** 把持久化的设置应用到 WebView。必须在主线程调用。 */
 @SuppressLint("SetJavaScriptEnabled")
-fun applySettings(webView: WebView, s: WebSettingsStore) {
+fun applySettings(webView: WebView, s: WebSettingsStore, incognito: Boolean = false) {
+    val defaultUa = synchronized(defaultUserAgents) {
+        defaultUserAgents[webView] ?: webView.settings.userAgentString.also {
+            defaultUserAgents[webView] = it
+        }
+    }
     webView.settings.apply {
         javaScriptEnabled = s.javaScriptEnabled
         domStorageEnabled = s.domStorageEnabled
@@ -286,7 +300,7 @@ fun applySettings(webView: WebView, s: WebSettingsStore) {
         loadsImagesAutomatically = s.loadsImagesAutomatically
         safeBrowsingEnabled = s.safeBrowsingEnabled
         @Suppress("DEPRECATION")
-        saveFormData = s.saveFormData
+        saveFormData = s.saveFormData && !incognito
         textZoom = s.textZoom
         minimumFontSize = s.minimumFontSize
         minimumLogicalFontSize = s.minimumLogicalFontSize
@@ -294,10 +308,39 @@ fun applySettings(webView: WebView, s: WebSettingsStore) {
         defaultFixedFontSize = s.defaultFixedFontSize
         standardFontFamily = s.standardFontFamily
         defaultTextEncodingName = s.defaultTextEncodingName
-        cacheMode = s.cacheMode
+        cacheMode = if (incognito) WebSettings.LOAD_NO_CACHE else s.cacheMode
         mixedContentMode = s.mixedContentMode
-        if (s.userAgent.isNotBlank()) userAgentString = s.userAgent
+        userAgentString = when (s.userAgentMode) {
+            WebSettingsStore.UA_DESKTOP -> DESKTOP_USER_AGENT
+            WebSettingsStore.UA_CUSTOM -> s.userAgent.ifBlank { defaultUa }
+            else -> defaultUa
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            @Suppress("DEPRECATION")
+            forceDark = if (s.nightMode) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
+        }
     }
+    applyNightMode(webView, s.nightMode)
+}
+
+/** CSS 兜底覆盖不支持系统强制暗色的 WebView，同时允许关闭时立即还原。 */
+fun applyNightMode(webView: WebView, enabled: Boolean) {
+    val script = """
+        (function(){
+          var old=document.getElementById('__ff_w1_night');
+          if(old)old.remove();
+          if(!$enabled)return 'off';
+          var style=document.createElement('style');
+          style.id='__ff_w1_night';
+          style.textContent='html{color-scheme:dark !important;background:#121212 !important;}'+
+            'body{background:#121212 !important;color:#e8e8e8 !important;}'+
+            'p,span,div,li,td,th,h1,h2,h3,h4,h5,h6{color:inherit;}'+
+            'a{color:#8ab4f8 !important;} input,textarea,select{color-scheme:dark;}';
+          (document.head||document.documentElement).appendChild(style);
+          return 'on';
+        })();
+    """.trimIndent().replace("\$enabled", enabled.toString())
+    webView.evaluateJavascript(script, null)
 }
 
 /** WebView → Compose/Activity 交互回调集合。 */

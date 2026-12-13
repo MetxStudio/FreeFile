@@ -14,6 +14,7 @@ import com.freefile.operations.TransferManager
 import com.freefile.search.IndexState
 import com.freefile.search.SearchEngine
 import com.freefile.search.SearchOptions
+import com.freefile.ui.core.MainViewPreferences
 import com.freefile.vfs.EngineSelector
 import com.freefile.vfs.SortBy
 import com.freefile.vfs.VfsEntry
@@ -156,9 +157,12 @@ class FileViewModel(
     }
 
     private val ctx = FreeFileApp.instance
+    private val persistedSort = MainViewPreferences.sort(ctx, paneId)
 
     private val _ui = MutableStateFlow(
         UiState(
+            sortBy = persistedSort.first,
+            sortAsc = persistedSort.second,
             showHidden = AppSettings.state.value.showHidden,
             showSizes = AppSettings.state.value.computeSizes,
             showThumbnails = AppSettings.state.value.thumbnails,
@@ -231,6 +235,7 @@ class FileViewModel(
                 val persistedMode = runCatching { ViewMode.valueOf(s.viewMode) }.getOrDefault(ViewMode.LIST)
                 if (next.viewMode != persistedMode) {
                     next = next.copy(viewMode = persistedMode)
+                    changed = true
                 }
                 // 搜索选项：仅"默认深度"跟随设置；正则/完全匹配/大小写由搜索对话框逐次决定，
                 // 不能被设置流覆盖（否则用户勾选的正则会被悄悄重置为 false）。
@@ -446,6 +451,8 @@ class FileViewModel(
             if (it.sortBy == sortBy) it.copy(sortAsc = !it.sortAsc)
             else it.copy(sortBy = sortBy, sortAsc = true)
         }
+        val sort = _ui.value
+        MainViewPreferences.saveSort(ctx, paneId, sort.sortBy, sort.sortAsc)
         if (_ui.value.searchMode) {
             _ui.update { st ->
                 st.copy(entries = st.entries.sortedForDisplay(st.sortBy, st.sortAsc))
@@ -468,6 +475,14 @@ class FileViewModel(
         if (_ui.value.viewMode == mode) return
         _ui.update { it.copy(viewMode = mode) }
         viewModelScope.launch { AppSettings.setViewMode(mode.name) }
+    }
+
+    /** 主页隐藏文件开关与设置页共用 DataStore，保证跨页面及重启后一致。 */
+    fun setShowHidden(show: Boolean) {
+        if (_ui.value.showHidden == show) return
+        _ui.update { it.copy(showHidden = show) }
+        if (!_ui.value.searchMode) applyView()
+        viewModelScope.launch { AppSettings.setShowHidden(show) }
     }
 
     // ---------- 搜索（需求 5：深度 / 正则 / 完全匹配 / 索引缓存） ----------

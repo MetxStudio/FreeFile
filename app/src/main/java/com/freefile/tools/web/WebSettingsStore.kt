@@ -106,10 +106,30 @@ class WebSettingsStore(context: Context) {
         get() = prefs.getInt(K.MIXED, WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE)
         set(v) = put(K.MIXED, v)
 
-    /** 用户代理：空 = WebView 默认 */
+    /** 用户代理：空 = WebView 默认；仅 UA_CUSTOM 模式下生效。 */
     var userAgent: String
         get() = prefs.getString(K.UA, "") ?: ""
         set(v) = put(K.UA, v)
+
+    var userAgentMode: Int
+        get() = prefs.getInt(
+            K.UA_MODE,
+            if (userAgent.isBlank()) UA_MOBILE else UA_CUSTOM
+        )
+        set(v) = put(K.UA_MODE, v)
+
+    var homePage: String
+        get() = prefs.getString(K.HOME_PAGE, DEFAULT_HOME_PAGE) ?: DEFAULT_HOME_PAGE
+        set(v) = put(K.HOME_PAGE, v)
+
+    var nightMode: Boolean
+        get() = prefs.getBoolean(K.NIGHT_MODE, false)
+        set(v) = put(K.NIGHT_MODE, v)
+
+    /** 空 = 系统下载目录；也可为 SAF tree URI、local path 或 remote:// 目录。 */
+    var downloadDirectory: String
+        get() = prefs.getString(K.DOWNLOAD_DIR, "") ?: ""
+        set(v) = put(K.DOWNLOAD_DIR, v)
 
     /** eruda 控制台：页面加载完成自动注入入口按钮 */
     var erudaEnabled: Boolean
@@ -145,7 +165,16 @@ class WebSettingsStore(context: Context) {
         const val DEF_FONT = "defFont"; const val DEF_FFONT = "defFFont"
         const val FONT_FAMILY = "fontFamily"; const val ENCODING = "encoding"
         const val CACHE = "cache"; const val MIXED = "mixed"; const val UA = "ua"
+        const val UA_MODE = "uaMode"; const val HOME_PAGE = "homePage"
+        const val NIGHT_MODE = "nightMode"; const val DOWNLOAD_DIR = "downloadDir"
         const val ERUDA = "eruda"
         const val PROXY_HOST = "proxyHost"; const val PROXY_PORT = "proxyPort"
+    }
+
+    companion object {
+        const val UA_MOBILE = 0
+        const val UA_DESKTOP = 1
+        const val UA_CUSTOM = 2
+        const val DEFAULT_HOME_PAGE = "https://www.baidu.com"
     }
 }

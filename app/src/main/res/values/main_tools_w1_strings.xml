@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drag_to_move">拖动移动文件</string>
+    <string name="msg_drag_same_directory">文件已在目标目录中</string>
+    <string name="msg_drag_into_itself">不能将目录移动到自身或其子目录中</string>
+
+    <string name="tool_tray_search_hint">搜索工具名称或简介</string>
+    <string name="tool_tray_clear_search">清除搜索</string>
+    <string name="tool_tray_search_no_results">没有匹配的工具</string>
+    <string name="tool_tray_recent">最近使用</string>
+    <string name="tool_tray_group_builtin">内置工具</string>
+    <string name="tool_tray_group_editors">编辑与查看</string>
+    <string name="tool_tray_group_device">设备与传输</string>
+    <string name="tool_tray_group_external">外部工具</string>
+    <string name="tool_tray_unavailable_not_installed">未安装，启动不可用</string>
+    <string name="tool_tray_unavailable_files">不支持接收当前文件</string>
+    <string name="tool_tray_requires_file">需要先传入一个文件</string>
+</resources>

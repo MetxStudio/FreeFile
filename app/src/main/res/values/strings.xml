@@ -578,6 +578,7 @@
     <string name="net_s3_endpoint">自定义 Endpoint（OSS 等，可留空）</string>
     <string name="net_s3_prefix">前缀（可留空）</string>
     <string name="net_webdav_prefix">路径前缀（如 /dav，可留空）</string>
+    <string name="net_sftp_root">SFTP 根目录（如 /home/user，可留空）</string>
     <string name="net_use_ssl">使用 HTTPS / SSL</string>
     <string name="save">保存</string>
 
@@ -623,6 +624,8 @@
     <string name="share_send_direct">发送文件</string>
     <string name="share_sent">已发送「%1$s」→ %2$s</string>
     <string name="share_send_failed">发送「%1$s」→ %2$s 失败</string>
+    <string name="share_web_hint">同一局域网内用浏览器扫码或打开以下地址</string>
+    <string name="share_web_qr">快传网页二维码</string>
 
     <!-- ==================== 需求迭代：新建 / 打开方式 / 搜索 / 编辑器 / 工具托盘 ==================== -->
     <string name="new_node">新建</string>
@@ -640,8 +643,10 @@
     <string name="builtin_chooser_terminal">终端</string>
     <string name="builtin_chooser_extract">解压此压缩包</string>
     <string name="open_with_media_viewer">媒体查看器</string>
+    <string name="open_with_builtin_text_editor">内置文本编辑器</string>
     <string name="media_viewer_title">媒体查看器</string>
     <string name="media_share">分享</string>
+    <string name="media_share_all">分享全部</string>
     <string name="media_delete">删除</string>
     <string name="media_details">详情</string>
     <string name="media_open_with">打开方式</string>
@@ -815,8 +820,16 @@
     <string name="text_editor_saved">已保存</string>
     <string name="text_editor_save_failed">保存失败: %1$s</string>
     <string name="text_editor_loading">加载中…</string>
-    <string name="text_editor_too_large">文件过大，仅加载前 1MB 内容</string>
+    <string name="text_editor_too_large">文件超过 1MB，已完整加载并切换为只读模式</string>
     <string name="text_editor_read_only">只读（非本地路径）</string>
+    <string name="text_editor_read_only_large">只读（文件超过 1MB）</string>
+    <string name="text_editor_exit_title">有未保存的修改</string>
+    <string name="text_editor_exit_message">当前文件有未保存的修改，返回前是否保存？</string>
+    <string name="text_editor_discard">放弃修改</string>
+    <string name="text_editor_load_failed">打开失败：%1$s</string>
+    <string name="text_editor_retry">重试</string>
+    <string name="text_editor_undo">撤销</string>
+    <string name="text_editor_redo">重做</string>
     <string name="text_editor_search">搜索</string>
     <string name="text_editor_search_placeholder">搜索文本…</string>
     <string name="text_editor_match_count">%1$d 个匹配</string>
@@ -913,6 +926,14 @@
     <!-- 点九编辑器 -->
     <string name="dotnine_title">点九编辑器</string>
     <string name="open_with_dotnine_editor">点九编辑器</string>
+    <string name="task_interrupted">任务已中断（应用重启），可重试</string>
+    <string name="task_retry">重试</string>
+    <string name="transfer_notification_title">文件传输中</string>
+    <string name="transfer_notification_cancel">取消</string>
+    <string name="transfer_notification_pause">暂停</string>
+    <string name="transfer_notification_resume">继续</string>
+    <string name="transfer_notification_paused">已暂停 · %1$d 项任务</string>
+    <string name="transfer_channel_name">文件传输</string>
     <string name="dotnine_no_file">未接收到图片文件</string>
     <string name="dotnine_file_not_found">文件不存在</string>
     <string name="dotnine_load_failed">图片加载失败</string>
@@ -1120,4 +1141,76 @@
     <string name="settings_update_latest_msg">当前已是最新版本，无需更新。</string>
     <string name="settings_update_check_failed">检查更新失败</string>
     <string name="settings_update_unknown_source">请允许本应用安装未知来源应用后再试</string>
+
+    <!-- 文本编辑器：多标签 / 搜索 / 剪贴板 / 设置 -->
+    <string name="text_editor_back">返回</string>
+    <string name="text_editor_more">更多</string>
+    <string name="text_editor_save_as">另存为…</string>
+    <string name="text_editor_find">查找</string>
+    <string name="text_editor_find_hint">查找内容</string>
+    <string name="text_editor_replace_hint">替换为…</string>
+    <string name="text_editor_replace_one">替换</string>
+    <string name="text_editor_next_match">下一个匹配</string>
+    <string name="text_editor_previous_match">上一个匹配</string>
+    <string name="text_editor_close_search">关闭查找</string>
+    <string name="text_editor_line_hint">行号（1-%1$d）</string>
+    <string name="text_editor_jump">跳转</string>
+    <string name="text_editor_eol">行尾符：%1$s</string>
+    <string name="text_editor_language">语言：%1$s</string>
+    <string name="text_editor_language_auto">自动</string>
+    <string name="text_editor_language_plain">纯文本</string>
+    <string name="text_editor_choose_eol">选择行尾符</string>
+    <string name="text_editor_choose_encoding">选择编码</string>
+    <string name="text_editor_choose_language">选择语言</string>
+    <string name="text_editor_clipboard">剪贴板历史</string>
+    <string name="text_editor_clipboard_empty">暂无剪贴板记录</string>
+    <string name="text_editor_clipboard_clear">清空</string>
+    <string name="text_editor_clipboard_pin">固定</string>
+    <string name="text_editor_clipboard_unpin">取消固定</string>
+    <string name="text_editor_clipboard_delete">删除</string>
+    <string name="text_editor_clipboard_pinned">已固定 · 点击插入</string>
+    <string name="text_editor_clipboard_tap">点击插入</string>
+    <string name="text_editor_statistics">统计信息</string>
+    <string name="text_editor_stats_lines">行数</string>
+    <string name="text_editor_stats_chars">字符数</string>
+    <string name="text_editor_stats_chars_no_space">非空白字符</string>
+    <string name="text_editor_stats_words">单词数</string>
+    <string name="text_editor_stats_bytes">字节数</string>
+    <string name="text_editor_stats_computing">正在统计…</string>
+    <string name="text_editor_settings_line_numbers">显示行号</string>
+    <string name="text_editor_settings_word_wrap">自动换行</string>
+    <string name="text_editor_settings_highlight_line">高亮当前行</string>
+    <string name="text_editor_settings_bracket">括号匹配</string>
+    <string name="text_editor_settings_whitespace">显示空白字符</string>
+    <string name="text_editor_settings_line_break">显示换行符</string>
+    <string name="text_editor_settings_ligatures">字体连字</string>
+    <string name="text_editor_settings_auto_save">自动保存</string>
+    <string name="text_editor_settings_clipboard">记录剪贴板历史</string>
+    <string name="text_editor_settings_font_size">字号：%1$d sp</string>
+    <string name="text_editor_settings_tab_width">缩进宽度：%1$d</string>
+    <string name="text_editor_settings_use_tabs">使用 Tab 缩进</string>
+    <string name="text_editor_reload">重新加载</string>
+    <string name="text_editor_reload_confirm">将放弃当前未保存的修改并重新从磁盘读取，是否继续？</string>
+    <string name="text_editor_reloaded">已重新加载</string>
+    <string name="text_editor_close_all">关闭全部</string>
+    <string name="text_editor_close_all_confirm">将关闭全部标签，未保存的修改会丢失。是否继续？</string>
+    <string name="text_editor_unsaved_title">未保存的更改</string>
+    <string name="text_editor_unsaved_message">有 %1$d 个标签尚未保存。</string>
+    <string name="text_editor_save_all_exit">保存全部并退出</string>
+    <string name="text_editor_discard_exit">放弃并退出</string>
+    <string name="text_editor_save_and_close">保存并关闭</string>
+    <string name="text_editor_close_confirm">是否保存“%1$s”的修改？</string>
+    <string name="text_editor_close_tab">关闭标签</string>
+    <string name="text_editor_new_document">新建文档</string>
+    <string name="text_editor_open_document">打开文件</string>
+    <string name="text_editor_untitled">未命名</string>
+    <string name="text_editor_empty_title">还没有打开文件</string>
+    <string name="text_editor_empty_desc">打开文本文件，或新建一个空白文档</string>
+    <string name="text_editor_preview_markdown">预览 Markdown</string>
+    <string name="text_editor_read_only_short">只读</string>
+    <string name="text_editor_status_position">行 %1$d, 列 %2$d</string>
+    <string name="text_editor_status_selected">选中 %1$d</string>
+    <string name="text_editor_status_lines">%1$d 行</string>
+    <string name="text_editor_open_failed">打开失败：%1$s</string>
+    <string name="text_editor_draft_restored">已恢复“%1$s”的未保存草稿</string>
 </resources>

@@ -576,6 +576,7 @@
     <string name="net_s3_endpoint">Custom endpoint (OSS etc., optional)</string>
     <string name="net_s3_prefix">Prefix (optional)</string>
     <string name="net_webdav_prefix">Path prefix (e.g. /dav, optional)</string>
+    <string name="net_sftp_root">SFTP root (e.g. /home/user, optional)</string>
     <string name="net_use_ssl">Use HTTPS / SSL</string>
     <string name="save">Save</string>
 
@@ -621,6 +622,8 @@
     <string name="share_send_direct">Send files</string>
     <string name="share_sent">Sent "%1$s" → %2$s</string>
     <string name="share_send_failed">Failed to send "%1$s" → %2$s</string>
+    <string name="share_web_hint">Scan the QR code or open this address in a browser on the same LAN</string>
+    <string name="share_web_qr">Transfer web page QR code</string>
 
     <!-- New feature iteration -->
     <string name="new_node">New</string>
@@ -638,8 +641,10 @@
     <string name="builtin_chooser_terminal">Terminal</string>
     <string name="builtin_chooser_extract">Extract this archive</string>
     <string name="open_with_media_viewer">Media Viewer</string>
+    <string name="open_with_builtin_text_editor">Built-in Text Editor</string>
     <string name="media_viewer_title">Media Viewer</string>
     <string name="media_share">Share</string>
+    <string name="media_share_all">Share all</string>
     <string name="media_delete">Delete</string>
     <string name="media_details">Details</string>
     <string name="media_open_with">Open with</string>
@@ -813,8 +818,16 @@
     <string name="text_editor_saved">Saved</string>
     <string name="text_editor_save_failed">Save failed: %1$s</string>
     <string name="text_editor_loading">Loading…</string>
-    <string name="text_editor_too_large">File too large; only first 1MB loaded</string>
+    <string name="text_editor_too_large">File is larger than 1MB; fully loaded in read-only mode</string>
     <string name="text_editor_read_only">Read-only (non-local path)</string>
+    <string name="text_editor_read_only_large">Read-only (file larger than 1MB)</string>
+    <string name="text_editor_exit_title">Unsaved changes</string>
+    <string name="text_editor_exit_message">This file has unsaved changes. Save before leaving?</string>
+    <string name="text_editor_discard">Discard</string>
+    <string name="text_editor_load_failed">Failed to open: %1$s</string>
+    <string name="text_editor_retry">Retry</string>
+    <string name="text_editor_undo">Undo</string>
+    <string name="text_editor_redo">Redo</string>
     <string name="text_editor_search">Search</string>
     <string name="text_editor_search_placeholder">Search text…</string>
     <string name="text_editor_match_count">%1$d match(es)</string>
@@ -911,6 +924,14 @@
     <!-- Nine-patch editor -->
     <string name="dotnine_title">Nine-patch Editor</string>
     <string name="open_with_dotnine_editor">Nine-patch Editor</string>
+    <string name="task_interrupted">Task interrupted (app restarted); retry available</string>
+    <string name="task_retry">Retry</string>
+    <string name="transfer_notification_title">Transferring files</string>
+    <string name="transfer_notification_cancel">Cancel</string>
+    <string name="transfer_notification_pause">Pause</string>
+    <string name="transfer_notification_resume">Resume</string>
+    <string name="transfer_notification_paused">Paused · %1$d tasks</string>
+    <string name="transfer_channel_name">File transfer</string>
     <string name="dotnine_no_file">No image file received</string>
     <string name="dotnine_file_not_found">File not found</string>
     <string name="dotnine_load_failed">Failed to load image</string>
@@ -1118,4 +1139,76 @@
     <string name="settings_update_latest_msg">You are running the latest version.</string>
     <string name="settings_update_check_failed">Failed to check for updates</string>
     <string name="settings_update_unknown_source">Please allow unknown-source installation for this app and try again</string>
+
+    <!-- Text editor: tabs / search / clipboard / settings -->
+    <string name="text_editor_back">Back</string>
+    <string name="text_editor_more">More</string>
+    <string name="text_editor_save_as">Save as…</string>
+    <string name="text_editor_find">Find</string>
+    <string name="text_editor_find_hint">Find text</string>
+    <string name="text_editor_replace_hint">Replace with…</string>
+    <string name="text_editor_replace_one">Replace</string>
+    <string name="text_editor_next_match">Next match</string>
+    <string name="text_editor_previous_match">Previous match</string>
+    <string name="text_editor_close_search">Close search</string>
+    <string name="text_editor_line_hint">Line (1-%1$d)</string>
+    <string name="text_editor_jump">Go</string>
+    <string name="text_editor_eol">Line ending: %1$s</string>
+    <string name="text_editor_language">Language: %1$s</string>
+    <string name="text_editor_language_auto">Auto</string>
+    <string name="text_editor_language_plain">Plain text</string>
+    <string name="text_editor_choose_eol">Choose line ending</string>
+    <string name="text_editor_choose_encoding">Choose encoding</string>
+    <string name="text_editor_choose_language">Choose language</string>
+    <string name="text_editor_clipboard">Clipboard history</string>
+    <string name="text_editor_clipboard_empty">No clipboard entries yet</string>
+    <string name="text_editor_clipboard_clear">Clear</string>
+    <string name="text_editor_clipboard_pin">Pin</string>
+    <string name="text_editor_clipboard_unpin">Unpin</string>
+    <string name="text_editor_clipboard_delete">Delete</string>
+    <string name="text_editor_clipboard_pinned">Pinned · tap to insert</string>
+    <string name="text_editor_clipboard_tap">Tap to insert</string>
+    <string name="text_editor_statistics">Statistics</string>
+    <string name="text_editor_stats_lines">Lines</string>
+    <string name="text_editor_stats_chars">Characters</string>
+    <string name="text_editor_stats_chars_no_space">Non-whitespace</string>
+    <string name="text_editor_stats_words">Words</string>
+    <string name="text_editor_stats_bytes">Bytes</string>
+    <string name="text_editor_stats_computing">Calculating…</string>
+    <string name="text_editor_settings_line_numbers">Show line numbers</string>
+    <string name="text_editor_settings_word_wrap">Word wrap</string>
+    <string name="text_editor_settings_highlight_line">Highlight current line</string>
+    <string name="text_editor_settings_bracket">Bracket matching</string>
+    <string name="text_editor_settings_whitespace">Show whitespace</string>
+    <string name="text_editor_settings_line_break">Show line breaks</string>
+    <string name="text_editor_settings_ligatures">Font ligatures</string>
+    <string name="text_editor_settings_auto_save">Auto save</string>
+    <string name="text_editor_settings_clipboard">Record clipboard history</string>
+    <string name="text_editor_settings_font_size">Font size: %1$d sp</string>
+    <string name="text_editor_settings_tab_width">Indent width: %1$d</string>
+    <string name="text_editor_settings_use_tabs">Indent with tabs</string>
+    <string name="text_editor_reload">Reload</string>
+    <string name="text_editor_reload_confirm">Discard unsaved changes and reload from disk?</string>
+    <string name="text_editor_reloaded">Reloaded</string>
+    <string name="text_editor_close_all">Close all</string>
+    <string name="text_editor_close_all_confirm">All tabs will be closed and unsaved changes lost. Continue?</string>
+    <string name="text_editor_unsaved_title">Unsaved changes</string>
+    <string name="text_editor_unsaved_message">%1$d tab(s) have unsaved changes.</string>
+    <string name="text_editor_save_all_exit">Save all and exit</string>
+    <string name="text_editor_discard_exit">Discard and exit</string>
+    <string name="text_editor_save_and_close">Save and close</string>
+    <string name="text_editor_close_confirm">Save changes to “%1$s”?</string>
+    <string name="text_editor_close_tab">Close tab</string>
+    <string name="text_editor_new_document">New document</string>
+    <string name="text_editor_open_document">Open file</string>
+    <string name="text_editor_untitled">Untitled</string>
+    <string name="text_editor_empty_title">No file open</string>
+    <string name="text_editor_empty_desc">Open a text file or create a blank document</string>
+    <string name="text_editor_preview_markdown">Preview Markdown</string>
+    <string name="text_editor_read_only_short">Read-only</string>
+    <string name="text_editor_status_position">Ln %1$d, Col %2$d</string>
+    <string name="text_editor_status_selected">%1$d selected</string>
+    <string name="text_editor_status_lines">%1$d lines</string>
+    <string name="text_editor_open_failed">Failed to open: %1$s</string>
+    <string name="text_editor_draft_restored">Restored unsaved draft of “%1$s”</string>
 </resources>

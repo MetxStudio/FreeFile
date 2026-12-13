@@ -6,7 +6,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.freefile.ui.theme.FreeFileTheme
 
 /**
- * 富文本编辑器 Activity：基于 richeditor-compose 实现，支持 HTML / Markdown 导入导出。
+ * 富文本编辑器 Activity：基于系统 WebView contenteditable，支持 HTML 导入导出与源码编辑。
  *
  * Intent extras:
  *  - [EXTRA_FILE_PATH] : String，要编辑的文件路径（必传）

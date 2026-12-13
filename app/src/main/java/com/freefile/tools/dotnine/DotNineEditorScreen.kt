@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,9 +27,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Brush
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ClearAll
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FileCopy
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Redo
 import androidx.compose.material.icons.rounded.Undo
@@ -43,11 +47,13 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -78,6 +84,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -86,11 +93,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.ceil
 
 /** 画笔模式：绘制（涂黑）或擦除（恢复透明）。 */
 private enum class PaintMode { DRAW, ERASE }
 
 private enum class Edge { TOP, BOTTOM, LEFT, RIGHT }
+
+private enum class PreviewDensity(val label: String, val factor: Float, val factorLabel: String) {
+    MDPI("mdpi", 1f, "1"),
+    HDPI("hdpi", 1.5f, "1.5"),
+    XHDPI("xhdpi", 2f, "2"),
+    XXHDPI("xxhdpi", 3f, "3"),
+    XXXHDPI("xxxhdpi", 4f, "4")
+}
 
 /**
  * 引导线编辑控制器：撤销/重做快照栈 + 版本号（驱动画布重绘）。
@@ -145,6 +161,7 @@ private class GuideEditor(val guide: NinePatchGuide) {
 @Composable
 fun DotNineEditorScreen(
     filePath: String?,
+    filePaths: List<String> = emptyList(),
     onBack: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -163,6 +180,22 @@ fun DotNineEditorScreen(
     var paintMode by remember { mutableStateOf(PaintMode.DRAW) }
     var showPreview by remember { mutableStateOf(false) }
     var showExitConfirm by remember { mutableStateOf(false) }
+    var showGuideInput by remember { mutableStateOf(false) }
+    var showGrid by remember { mutableStateOf(false) }
+    var showRulers by remember { mutableStateOf(false) }
+
+    var batchSources by remember(filePaths) {
+        mutableStateOf(
+            if (filePaths.size > 1) filePaths.map {
+                DotNineBatchSource(Uri.fromFile(File(it)), File(it).name)
+            } else emptyList()
+        )
+    }
+    var showBatchDialog by remember(filePaths) { mutableStateOf(filePaths.size > 1) }
+    var batchRunning by remember { mutableStateOf(false) }
+    var batchCompleted by remember { mutableIntStateOf(0) }
+    var batchReport by remember { mutableStateOf<DotNineBatchReport?>(null) }
+    var batchError by remember { mutableStateOf<String?>(null) }
 
     // 视图尺寸与缩放/平移
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
@@ -262,6 +295,64 @@ fun DotNineEditorScreen(
         }
     }
 
+    // SAF：多选普通 PNG / 点九，保留原 Uri，批量导出时再在后台读取。
+    val batchOpenLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val sources = withContext(Dispatchers.IO) {
+                uris.mapIndexed { index, uri ->
+                    DotNineBatchSource(
+                        uri = uri,
+                        displayName = queryDisplayName(context, uri) ?: "image_$index.png"
+                    )
+                }
+            }
+            batchSources = sources
+            batchReport = null
+            batchError = null
+            batchCompleted = 0
+            showBatchDialog = true
+        }
+    }
+
+    val batchDestinationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri == null || batchRunning) return@rememberLauncherForActivityResult
+        val sources = batchSources
+        if (sources.isEmpty()) {
+            toast(context.getString(R.string.dotnine_w1_batch_no_sources))
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            batchRunning = true
+            batchCompleted = 0
+            batchReport = null
+            batchError = null
+            try {
+                val report = withContext(Dispatchers.IO) {
+                    exportNinePatchBatch(context, sources, treeUri) { completed, _ ->
+                        scope.launch { batchCompleted = completed }
+                    }
+                }
+                batchReport = report
+                toast(context.getString(
+                    R.string.dotnine_w1_batch_done,
+                    report.successCount,
+                    report.failureCount
+                ))
+            } catch (e: Exception) {
+                val message = e.message ?: context.getString(R.string.dotnine_w1_batch_failed)
+                batchError = message
+                toast(message)
+            } finally {
+                batchRunning = false
+            }
+        }
+    }
+
     // SAF：导出 .9.png
     val createDocLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("image/png")
@@ -296,11 +387,14 @@ fun DotNineEditorScreen(
             createDocLauncher.launch(defaultName)
             return
         }
-        val outFile = if (isNinePatchFile(work.name)) work
-        else File(work.parentFile, work.nameWithoutExtension + ".9.png")
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { saveNinePatch(outFile, cb, gd) }
+                val outFile = withContext(Dispatchers.IO) {
+                    val editingNinePatch = isNinePatchFile(work.name)
+                    val target = if (editingNinePatch) work else nextAvailableNinePatchFile(work)
+                    saveNinePatch(target, cb, gd, replaceExisting = editingNinePatch)
+                    target
+                }
                 if (outFile != work) {
                     workingFile = outFile
                     displayName = outFile.name
@@ -358,6 +452,18 @@ fun DotNineEditorScreen(
                         Icon(Icons.Rounded.Visibility,
                             contentDescription = stringResource(R.string.dotnine_preview))
                     }
+                    IconButton(onClick = {
+                        if (batchSources.isEmpty()) {
+                            batchOpenLauncher.launch(arrayOf("image/png"))
+                        } else {
+                            batchReport = null
+                            batchError = null
+                            showBatchDialog = true
+                        }
+                    }, enabled = !batchRunning) {
+                        Icon(Icons.Rounded.FileCopy,
+                            contentDescription = stringResource(R.string.dotnine_w1_batch))
+                    }
                     IconButton(onClick = { openDocLauncher.launch(arrayOf("image/png")) }) {
                         Icon(Icons.Rounded.FolderOpen,
                             contentDescription = stringResource(R.string.dotnine_open))
@@ -389,6 +495,8 @@ fun DotNineEditorScreen(
                         contentRect = contentRect,
                         borderPx = borderPx,
                         paintMode = paintMode,
+                        showGrid = showGrid,
+                        showRulers = showRulers,
                         onGuideEdited = { dirty = true },
                         onPan = { delta ->
                             // 首次手动平移：把自动适应的派生值固化到 scale/pan
@@ -444,7 +552,14 @@ fun DotNineEditorScreen(
                     }
                     scale = (scale / 1.5f).coerceAtLeast(fitScale())
                 },
-                zoomPercent = (effectiveScale * 100).toInt()
+                zoomPercent = (effectiveScale * 100).toInt(),
+                showConvert = bmp != null && !isNinePatchFile(displayName),
+                onConvert = { persistBitmap() },
+                onGuideInput = { showGuideInput = true },
+                showGrid = showGrid,
+                onShowGridChange = { showGrid = it },
+                showRulers = showRulers,
+                onShowRulersChange = { showRulers = it }
             )
         }
     }
@@ -456,6 +571,45 @@ fun DotNineEditorScreen(
             guide = g,
             version = editor.version,
             onDismiss = { showPreview = false }
+        )
+    }
+
+    if (showGuideInput && g != null && editor != null) {
+        GuideRangeDialog(
+            guide = g,
+            onDismiss = { showGuideInput = false },
+            onApply = { edge, start, end ->
+                editor.beginChange()
+                val marks = when (edge) {
+                    Edge.TOP -> g.top
+                    Edge.BOTTOM -> g.bottom
+                    Edge.LEFT -> g.left
+                    Edge.RIGHT -> g.right
+                }
+                marks.fill(false)
+                for (i in start until end) marks[i] = true
+                dirty = true
+                showGuideInput = false
+            }
+        )
+    }
+
+    if (showBatchDialog) {
+        BatchExportDialog(
+            sources = batchSources,
+            running = batchRunning,
+            completed = batchCompleted,
+            report = batchReport,
+            error = batchError,
+            onDismiss = { if (!batchRunning) showBatchDialog = false },
+            onSelectSources = { batchOpenLauncher.launch(arrayOf("image/png")) },
+            onExport = {
+                if (batchSources.isEmpty()) {
+                    toast(context.getString(R.string.dotnine_w1_batch_no_sources))
+                } else {
+                    batchDestinationLauncher.launch(null)
+                }
+            }
         )
     }
 
@@ -488,6 +642,8 @@ private fun NinePatchCanvas(
     contentRect: androidx.compose.ui.geometry.Rect,
     borderPx: Float,
     paintMode: PaintMode,
+    showGrid: Boolean,
+    showRulers: Boolean,
     onGuideEdited: () -> Unit,
     onPan: (delta: Offset) -> Unit
 ) {
@@ -593,6 +749,10 @@ private fun NinePatchCanvas(
             drawImage(contentBitmap.asImageBitmap())
         }
 
+        if (showGrid) {
+            drawPixelGrid(rect, contentW, contentH)
+        }
+
         // 四周边框底色
         val borderColor = Color(0x33000000)
         drawRect(borderColor, topLeft = Offset(rect.left, rect.top - borderPx),
@@ -613,6 +773,12 @@ private fun NinePatchCanvas(
         drawVerticalSegments(guide.left, rect.left - borderPx, rect.top, borderPx, cellH, black)
         drawVerticalSegments(guide.right, rect.right, rect.top, borderPx, cellH, black)
 
+        if (showRulers) {
+            drawIntoCanvas { canvas ->
+                drawPixelRulers(canvas.nativeCanvas, rect, borderPx, contentW, contentH)
+            }
+        }
+
         // 内容区分界
         drawRect(
             color = Color(0x66000000),
@@ -620,6 +786,70 @@ private fun NinePatchCanvas(
             size = Size(rect.width, rect.height),
             style = Stroke(width = 1f)
         )
+    }
+}
+
+/** 网格使用原始像素坐标计算；缩小时自适应步长，避免高分辨率图片产生过多绘制调用。 */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPixelGrid(
+    rect: androidx.compose.ui.geometry.Rect,
+    contentW: Int,
+    contentH: Int
+) {
+    val cellW = rect.width / contentW
+    val cellH = rect.height / contentH
+    if (cellW <= 0f || cellH <= 0f) return
+    val stepX = maxOf(1, ceil(4f / cellW).toInt(), ceil(contentW / 512f).toInt())
+    val stepY = maxOf(1, ceil(4f / cellH).toInt(), ceil(contentH / 512f).toInt())
+    val color = Color(0x38000000)
+    for (x in 0..contentW step stepX) {
+        val px = rect.left + x * cellW
+        drawLine(color, Offset(px, rect.top), Offset(px, rect.bottom), strokeWidth = 1f)
+    }
+    for (y in 0..contentH step stepY) {
+        val py = rect.top + y * cellH
+        drawLine(color, Offset(rect.left, py), Offset(rect.right, py), strokeWidth = 1f)
+    }
+}
+
+/** 标尺刻度与文本均为位图像素值，位置按当前缩放后的单元格尺寸计算。 */
+private fun drawPixelRulers(
+    canvas: AndroidCanvas,
+    rect: androidx.compose.ui.geometry.Rect,
+    borderPx: Float,
+    contentW: Int,
+    contentH: Int
+) {
+    val cellW = rect.width / contentW
+    val cellH = rect.height / contentH
+    if (cellW <= 0f || cellH <= 0f) return
+    var stepX = 1
+    while (stepX < contentW && stepX * cellW < 48f) stepX *= 2
+    var stepY = 1
+    while (stepY < contentH && stepY * cellH < 48f) stepY *= 2
+
+    val linePaint = Paint().apply {
+        color = 0xAA37474F.toInt()
+        strokeWidth = 1f
+    }
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF263238.toInt()
+        textSize = borderPx * 0.38f
+        textAlign = Paint.Align.CENTER
+    }
+    val topBaseline = rect.top - borderPx + textPaint.textSize
+    for (x in 0..contentW step stepX) {
+        val px = rect.left + x * cellW
+        canvas.drawLine(px, rect.top - borderPx * 0.35f, px, rect.top, linePaint)
+        canvas.drawText(x.toString(), px, topBaseline, textPaint)
+    }
+    val leftLabelX = rect.left - borderPx * 0.55f
+    for (y in 0..contentH step stepY) {
+        val py = rect.top + y * cellH
+        canvas.drawLine(rect.left - borderPx * 0.35f, py, rect.left, py, linePaint)
+        canvas.save()
+        canvas.rotate(-90f, leftLabelX, py)
+        canvas.drawText(y.toString(), leftLabelX, py, textPaint)
+        canvas.restore()
     }
 }
 
@@ -737,7 +967,14 @@ private fun BottomControls(
     onActualSize: () -> Unit,
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
-    zoomPercent: Int
+    zoomPercent: Int,
+    showConvert: Boolean,
+    onConvert: () -> Unit,
+    onGuideInput: () -> Unit,
+    showGrid: Boolean,
+    onShowGridChange: (Boolean) -> Unit,
+    showRulers: Boolean,
+    onShowRulersChange: (Boolean) -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -766,6 +1003,24 @@ private fun BottomControls(
                 Icon(Icons.Rounded.DeleteOutline, contentDescription = null,
                     modifier = Modifier.size(18.dp))
             }
+        )
+        TextButton(onClick = onGuideInput) {
+            Text(stringResource(R.string.dotnine_w1_guide_input))
+        }
+        if (showConvert) {
+            TextButton(onClick = onConvert) {
+                Text(stringResource(R.string.dotnine_w1_convert))
+            }
+        }
+        FilterChip(
+            selected = showGrid,
+            onClick = { onShowGridChange(!showGrid) },
+            label = { Text(stringResource(R.string.dotnine_w1_grid)) }
+        )
+        FilterChip(
+            selected = showRulers,
+            onClick = { onShowRulersChange(!showRulers) },
+            label = { Text(stringResource(R.string.dotnine_w1_rulers)) }
         )
         IconButton(onClick = onClear) {
             Icon(Icons.Rounded.ClearAll,
@@ -815,6 +1070,7 @@ private fun StretchPreviewDialog(
     var targetH by remember(contentBitmap) {
         mutableFloatStateOf((contentBitmap.height * 2).toFloat())
     }
+    var previewDensity by remember(contentBitmap) { mutableStateOf(PreviewDensity.XHDPI) }
     val checker = remember { createCheckerBitmap() }
 
     AlertDialog(
@@ -840,7 +1096,11 @@ private fun StretchPreviewDialog(
                         }
                         val tw = targetW.toInt().coerceAtLeast(1)
                         val th = targetH.toInt().coerceAtLeast(1)
-                        val ds = minOf(size.width / tw, size.height / th) * 0.9f
+                        // 以 xxxhdpi 为画布预留基准，切换密度会真实改变视觉尺寸而非仅改标签。
+                        val ds = minOf(
+                            size.width / (tw * PreviewDensity.XXXHDPI.factor),
+                            size.height / (th * PreviewDensity.XXXHDPI.factor)
+                        ) * 0.9f * previewDensity.factor
                         val dx = (size.width - tw * ds) / 2f
                         val dy = (size.height - th * ds) / 2f
                         drawIntoCanvas { canvas ->
@@ -854,6 +1114,29 @@ private fun StretchPreviewDialog(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    PreviewDensity.values().forEach { item ->
+                        FilterChip(
+                            selected = previewDensity == item,
+                            onClick = { previewDensity = item },
+                            label = { Text(item.label) }
+                        )
+                    }
+                }
+                Text(
+                    stringResource(
+                        R.string.dotnine_w1_density_scale,
+                        previewDensity.label,
+                        previewDensity.factorLabel
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Text(
                     stringResource(R.string.dotnine_preview_width, targetW.toInt()),
                     style = MaterialTheme.typography.bodyMedium
@@ -881,6 +1164,190 @@ private fun StretchPreviewDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.dotnine_preview_close))
+            }
+        }
+    )
+}
+
+@Composable
+private fun GuideRangeDialog(
+    guide: NinePatchGuide,
+    onDismiss: () -> Unit,
+    onApply: (edge: Edge, start: Int, end: Int) -> Unit
+) {
+    var edge by remember(guide) { mutableStateOf(Edge.TOP) }
+    val marks = when (edge) {
+        Edge.TOP -> guide.top
+        Edge.BOTTOM -> guide.bottom
+        Edge.LEFT -> guide.left
+        Edge.RIGHT -> guide.right
+    }
+    val length = marks.size
+    val currentRange = firstMarkedRange(marks)
+    var startText by remember(guide, edge) {
+        mutableStateOf(currentRange?.first?.toString() ?: "0")
+    }
+    var endText by remember(guide, edge) {
+        mutableStateOf(currentRange?.second?.toString() ?: length.toString())
+    }
+    var invalid by remember(guide, edge) { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.dotnine_w1_guide_input_title)) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Edge.values().forEach { item ->
+                        FilterChip(
+                            selected = edge == item,
+                            onClick = { edge = item },
+                            label = {
+                                Text(stringResource(when (item) {
+                                    Edge.TOP -> R.string.dotnine_w1_edge_top
+                                    Edge.BOTTOM -> R.string.dotnine_w1_edge_bottom
+                                    Edge.LEFT -> R.string.dotnine_w1_edge_left
+                                    Edge.RIGHT -> R.string.dotnine_w1_edge_right
+                                }))
+                            }
+                        )
+                    }
+                }
+                Text(
+                    stringResource(R.string.dotnine_w1_guide_range_length, length),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = startText,
+                    onValueChange = { startText = it; invalid = false },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.dotnine_w1_guide_start)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    isError = invalid
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = endText,
+                    onValueChange = { endText = it; invalid = false },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.dotnine_w1_guide_end)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    isError = invalid
+                )
+                Text(
+                    stringResource(
+                        if (invalid) R.string.dotnine_w1_guide_invalid
+                        else R.string.dotnine_w1_guide_range_hint
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (invalid) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val start = startText.toIntOrNull()
+                val end = endText.toIntOrNull()
+                if (start == null || end == null || start < 0 || start >= end || end > length) {
+                    invalid = true
+                } else {
+                    onApply(edge, start, end)
+                }
+            }) { Text(stringResource(R.string.ok)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        }
+    )
+}
+
+private fun firstMarkedRange(marks: BooleanArray): Pair<Int, Int>? {
+    val start = marks.indexOfFirst { it }
+    if (start < 0) return null
+    var end = start + 1
+    while (end < marks.size && marks[end]) end++
+    return start to end
+}
+
+@Composable
+private fun BatchExportDialog(
+    sources: List<DotNineBatchSource>,
+    running: Boolean,
+    completed: Int,
+    report: DotNineBatchReport?,
+    error: String?,
+    onDismiss: () -> Unit,
+    onSelectSources: () -> Unit,
+    onExport: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.dotnine_w1_batch_title)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(stringResource(R.string.dotnine_w1_batch_sources, sources.size))
+                TextButton(onClick = onSelectSources, enabled = !running) {
+                    Text(stringResource(R.string.dotnine_w1_batch_reselect))
+                }
+                if (running) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(stringResource(
+                            R.string.dotnine_w1_batch_running,
+                            completed,
+                            sources.size
+                        ))
+                    }
+                }
+                if (report != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(stringResource(
+                        R.string.dotnine_w1_batch_done,
+                        report.successCount,
+                        report.failureCount
+                    ))
+                    report.items.filter { !it.success }.forEach { item ->
+                        Text(
+                            "${item.sourceName}: ${item.error.orEmpty()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+                if (error != null) {
+                    Text(error, color = MaterialTheme.colorScheme.error)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    stringResource(R.string.dotnine_w1_batch_destination_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onExport, enabled = !running && sources.isNotEmpty()) {
+                Text(stringResource(R.string.dotnine_w1_batch_choose_destination))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !running) {
                 Text(stringResource(R.string.dotnine_preview_close))
             }
         }

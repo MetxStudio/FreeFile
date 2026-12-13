@@ -101,6 +101,12 @@ class CompressTool : AgentTool {
                 "tar.gz", "tgz" -> CompressionEngine.Format.TAR_GZ
                 "tar.bz2" -> CompressionEngine.Format.TAR_BZ2
                 "tar.xz" -> CompressionEngine.Format.TAR_XZ
+                "tar.zst" -> CompressionEngine.Format.TAR_ZST
+                "tar.lz4" -> CompressionEngine.Format.TAR_LZ4
+                "gz" -> CompressionEngine.Format.GZIP
+                "xz" -> CompressionEngine.Format.XZ
+                "zst" -> CompressionEngine.Format.ZSTD
+                "lz4" -> CompressionEngine.Format.LZ4
                 else -> return@withContext ToolResult.error(ErrorCode.INVALID_ARGS, "不支持的压缩格式")
             }
             val level = when (args.str("level", "normal").lowercase()) {

@@ -1,6 +1,9 @@
 package com.freefile.tools.web
 
+import android.content.Intent
 import android.webkit.WebSettings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -59,6 +63,24 @@ fun WebSettingsScreen(
     // 用本地状态触发重组刷新（store 直接读写 prefs）
     var refresh by remember { mutableIntStateOf(0) }
     fun bump() { refresh++ }
+    val context = LocalContext.current
+    var showDirectoryPicker by remember { mutableStateOf(false) }
+    val directoryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+                // 部分提供器只授予临时权限；本次会话仍可使用。
+            }
+            store.downloadDirectory = uri.toString()
+            bump()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -92,6 +114,8 @@ fun WebSettingsScreen(
         ) {
             // ===== 功能开关 =====
             item { SectionHeader(stringResource(R.string.web_group_features)) }
+            item { TextItem(stringResource(R.string.web_homepage), store.homePage, placeholder = WebSettingsStore.DEFAULT_HOME_PAGE) { store.homePage = it; bump() } }
+            item { SwitchItem(stringResource(R.string.web_night_mode), store.nightMode) { store.nightMode = it; bump() } }
             item { SwitchItem(stringResource(R.string.web_js), store.javaScriptEnabled) { store.javaScriptEnabled = it; bump() } }
             item { SwitchItem(stringResource(R.string.web_dom_storage), store.domStorageEnabled) { store.domStorageEnabled = it; bump() } }
             item { SwitchItem(stringResource(R.string.web_database), store.databaseEnabled) { store.databaseEnabled = it; bump() } }
@@ -178,13 +202,62 @@ fun WebSettingsScreen(
 
             // ===== 用户代理 =====
             item { SectionHeader(stringResource(R.string.web_group_ua)) }
-            item { TextItem(stringResource(R.string.web_user_agent), store.userAgent, placeholder = stringResource(R.string.web_ua_hint)) { store.userAgent = it; bump() } }
+            item {
+                ChoiceItem(
+                    title = stringResource(R.string.web_ua_mode),
+                    options = listOf(
+                        stringResource(R.string.web_ua_mobile),
+                        stringResource(R.string.web_ua_desktop),
+                        stringResource(R.string.web_ua_custom)
+                    ),
+                    selected = store.userAgentMode
+                ) { store.userAgentMode = it; bump() }
+            }
+            if (store.userAgentMode == WebSettingsStore.UA_CUSTOM) {
+                item { TextItem(stringResource(R.string.web_user_agent), store.userAgent, placeholder = stringResource(R.string.web_ua_hint)) { store.userAgent = it; bump() } }
+            }
+
+            // ===== 下载目录 =====
+            item { SectionHeader(stringResource(R.string.web_download_directory)) }
+            item {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text(
+                        if (store.downloadDirectory.isBlank()) stringResource(R.string.web_download_default_directory)
+                        else store.downloadDirectory,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { directoryLauncher.launch(null) }, modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.web_download_local_directory))
+                        }
+                        TextButton(onClick = { showDirectoryPicker = true }, modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.web_download_vfs_directory))
+                        }
+                        TextButton(onClick = { store.downloadDirectory = ""; bump() }, modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.web_download_use_default))
+                        }
+                    }
+                }
+            }
 
             // ===== 代理 =====
             item { SectionHeader(stringResource(R.string.web_group_proxy)) }
             item { TextItem(stringResource(R.string.web_proxy_host), store.proxyHost, placeholder = "127.0.0.1") { store.proxyHost = it; bump() } }
             item { IntItem(stringResource(R.string.web_proxy_port), store.proxyPort, 1..65535) { store.proxyPort = it; bump() } }
         }
+    }
+
+    if (showDirectoryPicker) {
+        WebDownloadDirectoryPicker(
+            initialPath = store.downloadDirectory,
+            onDismiss = { showDirectoryPicker = false },
+            onSelect = {
+                store.downloadDirectory = it
+                showDirectoryPicker = false
+                bump()
+            }
+        )
     }
 }
 

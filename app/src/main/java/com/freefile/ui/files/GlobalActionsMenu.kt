@@ -18,6 +18,8 @@ import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sort
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Divider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -164,6 +166,14 @@ fun GlobalActionsMenu(
                     )
                 }
             }
+        }
+        MenuEntry(
+            icon = if (ui.showHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+            label = stringResource(
+                if (ui.showHidden) R.string.hide_hidden_files else R.string.show_hidden_files
+            )
+        ) {
+            onDismiss(); vm.setShowHidden(!ui.showHidden)
         }
         MenuEntry(Icons.Rounded.Refresh, stringResource(R.string.refresh)) {
             onDismiss(); vm.refresh()

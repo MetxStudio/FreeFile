@@ -12,6 +12,7 @@ import java.io.File
  * 模式说明：
  *  - [Mode.NORMAL] : `/system/bin/sh -l`，Android 自带的 mksh/toybox sh。
  *  - [Mode.ROOT]   : `su`，需 Root 可用，以 root 身份启动 shell。
+ *  - [Mode.SHIZUKU]: 真实 Shizuku 远程 `sh`，通过管道桥接到本地终端解析器，不是 PTY。
  *  - [Mode.TERMUX] : Termux 官方 bash（`/data/data/com.termux/files/usr/bin/bash`），
  *                    带完整 Termux 环境（PREFIX / PATH / HOME 等），需 Root 才能跨应用
  *                    访问 Termux 私有数据目录；bash 以 `--login` 启动，会自动 source
@@ -25,7 +26,7 @@ import java.io.File
 object TerminalManager {
 
     /** 终端模式。 */
-    enum class Mode { NORMAL, ROOT, TERMUX, CUSTOM }
+    enum class Mode { NORMAL, ROOT, SHIZUKU, TERMUX, CUSTOM }
 
     // ==================== Termux 安装路径常量 ====================
 
@@ -75,6 +76,18 @@ object TerminalManager {
             Mode.ROOT -> {
                 if (!SuProvider.isReady()) throw IllegalStateException("Root 不可用")
                 shell = "su"                       // execvp 按 PATH 查找
+                args = arrayOf()
+                env = buildSystemEnv(context)
+                cwd = context.filesDir.absolutePath
+            }
+
+            Mode.SHIZUKU -> {
+                if (!com.freefile.shell.ShizukuProvider.isReady()) {
+                    throw IllegalStateException("Shizuku 服务未连接或未授权")
+                }
+                // TerminalSession 是 final 且只接受本地 PTY。cat 不产生提示符或输入回显，
+                // 仅持有解析器；真实输入/输出全部由 ShizukuTerminalBridge 转发。
+                shell = "/system/bin/cat"
                 args = arrayOf()
                 env = buildSystemEnv(context)
                 cwd = context.filesDir.absolutePath

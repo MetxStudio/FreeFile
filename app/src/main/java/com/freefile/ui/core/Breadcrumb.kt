@@ -18,6 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.freefile.R
+import com.freefile.vfs.ArchiveEngine
 
 /**
  * 面包屑导航：逐级显示路径，点击跳转；下拉切换同级兄弟目录（后续实现）。
@@ -40,26 +41,23 @@ fun Breadcrumb(
         return
     }
 
-    val segments = path.trimStart('/').split('/').filter { it.isNotEmpty() }
+    val rootPath = breadcrumbRoot(path)
+    val segments = breadcrumbSegments(path)
     Row(
         modifier = modifier
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 根目录入口
         Icon(
             imageVector = Icons.Rounded.Home,
             contentDescription = stringResource(R.string.root_dir),
             modifier = Modifier
                 .padding(end = 4.dp)
-                .clickable { onNavigate("/") },
+                .clickable { onNavigate(rootPath) },
             tint = MaterialTheme.colorScheme.primary
         )
-        var accumulated = ""
-        segments.forEachIndexed { index, name ->
-            accumulated += "/$name"
-            val target = accumulated
+        segments.forEachIndexed { index, segment ->
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
@@ -67,17 +65,70 @@ fun Breadcrumb(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                text = name,
+                text = segment.label,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .padding(horizontal = 2.dp)
-                    .clickable { onNavigate(target) }
+                    .clickable { onNavigate(segment.path) }
                     .padding(vertical = 2.dp),
                 color = if (index == segments.lastIndex)
                     MaterialTheme.colorScheme.onSurface
                 else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+}
+
+private data class BreadcrumbSegment(val label: String, val path: String)
+
+private fun breadcrumbRoot(path: String): String = if (path.startsWith("remote://")) {
+    val location = path.removePrefix("remote://").trim('/').substringBefore('/')
+    "remote://$location/"
+} else {
+    "/"
+}
+
+private fun breadcrumbSegments(path: String): List<BreadcrumbSegment> = when {
+    path.startsWith("remote://") -> {
+        val parts = path.removePrefix("remote://").trim('/').split('/').filter { it.isNotEmpty() }
+        if (parts.isEmpty()) emptyList() else {
+            val root = "remote://${parts.first()}/"
+            val result = ArrayList<BreadcrumbSegment>(parts.size)
+            result += BreadcrumbSegment(parts.first(), root)
+            var accumulated = root.trimEnd('/')
+            parts.drop(1).forEach { name ->
+                accumulated += "/$name"
+                result += BreadcrumbSegment(name, accumulated)
+            }
+            result
+        }
+    }
+    ArchiveEngine.isArchivePath(path) -> {
+        val archive = ArchiveEngine.archiveOf(path)
+        val archiveRoot = ArchiveEngine.buildPath(archive, "")
+        val result = localBreadcrumbSegments(archive, archiveRoot).toMutableList()
+        var inner = ""
+        ArchiveEngine.innerOf(path).split('/').filter { it.isNotEmpty() }.forEach { name ->
+            inner = if (inner.isEmpty()) name else "$inner/$name"
+            result += BreadcrumbSegment(name, ArchiveEngine.buildPath(archive, inner))
+        }
+        result
+    }
+    else -> localBreadcrumbSegments(path)
+}
+
+private fun localBreadcrumbSegments(
+    path: String,
+    lastTargetOverride: String? = null
+): List<BreadcrumbSegment> {
+    val names = path.trim('/').split('/').filter { it.isNotEmpty() }
+    var accumulated = ""
+    return names.mapIndexed { index, name ->
+        accumulated += "/$name"
+        BreadcrumbSegment(
+            label = name,
+            path = if (index == names.lastIndex) lastTargetOverride ?: accumulated else accumulated
+        )
     }
 }

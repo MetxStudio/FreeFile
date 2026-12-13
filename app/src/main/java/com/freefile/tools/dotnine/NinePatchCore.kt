@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -94,7 +95,9 @@ fun loadNinePatch(input: InputStream, displayName: String): Pair<Bitmap, NinePat
         if (content !== full) full.recycle()
         content to guide
     } else {
-        full to emptyGuide(full.width, full.height)
+        // 普通 PNG 也要能直接转换为合法点九：上/左至少各有一个拉伸段。
+        // 默认只拉伸中心像素，下/右覆盖全部内容，尽量避免改变原图四角的观感。
+        full to defaultGuide(full.width, full.height)
     }
 }
 
@@ -109,14 +112,22 @@ private fun extractGuide(bmp: Bitmap): NinePatchGuide {
     return NinePatchGuide(w, h, top, left, bottom, right)
 }
 
-private fun emptyGuide(w: Int, h: Int) = NinePatchGuide(
+private fun defaultGuide(w: Int, h: Int) = NinePatchGuide(
     contentWidth = w,
     contentHeight = h,
-    top = BooleanArray(w),
-    left = BooleanArray(h),
-    bottom = BooleanArray(w),
-    right = BooleanArray(h)
+    top = BooleanArray(w).also { it[w / 2] = true },
+    left = BooleanArray(h).also { it[h / 2] = true },
+    bottom = BooleanArray(w) { true },
+    right = BooleanArray(h) { true }
 )
+
+private fun withRequiredStretchMarkers(guide: NinePatchGuide): NinePatchGuide {
+    if (guide.top.any { it } && guide.left.any { it }) return guide
+    return guide.copyOf().also {
+        if (!it.top.any { mark -> mark }) it.top[it.contentWidth / 2] = true
+        if (!it.left.any { mark -> mark }) it.left[it.contentHeight / 2] = true
+    }
+}
 
 private fun isBlackPixel(color: Int): Boolean {
     val alpha = (color ushr 24) and 0xFF
@@ -126,39 +137,97 @@ private fun isBlackPixel(color: Int): Boolean {
     return alpha >= 128 && r < 128 && g < 128 && b < 128
 }
 
-/** 合成带 1px 边框的标准点九位图。 */
+/** 合成带 1px 边框的标准点九位图，边框只包含纯黑和全透明像素。 */
 fun renderNinePatch(content: Bitmap, guide: NinePatchGuide): Bitmap {
     val w = content.width
     val h = content.height
+    require(guide.contentWidth == w && guide.contentHeight == h) { "引导线尺寸与图片不一致" }
+    val safeGuide = withRequiredStretchMarkers(guide)
     val out = Bitmap.createBitmap(w + 2, h + 2, Bitmap.Config.ARGB_8888)
     out.eraseColor(AndroidColor.TRANSPARENT)
-    val canvas = AndroidCanvas(out)
-    canvas.drawBitmap(content, 1f, 1f, null)
-    val paint = Paint().apply {
-        color = AndroidColor.BLACK
-        isAntiAlias = false
-    }
+
+    val pixels = IntArray(w * h)
+    content.getPixels(pixels, 0, w, 0, 0, w, h)
+    out.setPixels(pixels, 0, w + 2, 1, 1, w, h)
     for (x in 0 until w) {
-        if (guide.top[x]) canvas.drawPoint((x + 1).toFloat(), 0f, paint)
-        if (guide.bottom[x]) canvas.drawPoint((x + 1).toFloat(), (h + 1).toFloat(), paint)
+        if (safeGuide.top[x]) out.setPixel(x + 1, 0, AndroidColor.BLACK)
+        if (safeGuide.bottom[x]) out.setPixel(x + 1, h + 1, AndroidColor.BLACK)
     }
     for (y in 0 until h) {
-        if (guide.left[y]) canvas.drawPoint(0f, (y + 1).toFloat(), paint)
-        if (guide.right[y]) canvas.drawPoint((w + 1).toFloat(), (y + 1).toFloat(), paint)
+        if (safeGuide.left[y]) out.setPixel(0, y + 1, AndroidColor.BLACK)
+        if (safeGuide.right[y]) out.setPixel(w + 1, y + 1, AndroidColor.BLACK)
     }
     return out
 }
 
-/** 保存为 .9.png 文件。 */
-fun saveNinePatch(file: File, content: Bitmap, guide: NinePatchGuide) {
-    file.outputStream().use { writeNinePatch(it, content, guide) }
+/**
+ * 原子保存为 .9.png。先写同目录临时文件，替换失败时恢复原文件，避免截断原图。
+ * replaceExisting=false 用于转换输出，目标已存在时直接失败而不覆盖。
+ */
+fun saveNinePatch(
+    file: File,
+    content: Bitmap,
+    guide: NinePatchGuide,
+    replaceExisting: Boolean = true
+) {
+    val parent = file.absoluteFile.parentFile
+        ?: throw IOException("无法确定输出目录")
+    if (!parent.exists() && !parent.mkdirs()) throw IOException("无法创建输出目录")
+    val suffix = "${System.nanoTime()}.tmp"
+    val temp = File(parent, ".${file.name}.$suffix")
+    var backup: File? = null
+    try {
+        temp.outputStream().buffered().use { writeNinePatch(it, content, guide) }
+        if (!replaceExisting && file.exists()) throw IOException("输出文件已存在")
+        if (file.exists()) {
+            if (!replaceExisting) throw IOException("输出文件已存在")
+            backup = File(parent, ".${file.name}.$suffix.bak")
+            if (!file.renameTo(backup)) throw IOException("无法备份原文件")
+        }
+        if (!temp.renameTo(file)) {
+            backup?.renameTo(file)
+            throw IOException("无法写入输出文件")
+        }
+        backup?.delete()
+    } finally {
+        temp.delete()
+        val old = backup
+        if (old != null && old.exists() && !file.exists()) old.renameTo(file)
+    }
+}
+
+/** 点九输出基础名；同时去掉普通 .png 和已有 .9.png 后缀。 */
+fun ninePatchBaseName(name: String): String = when {
+    isNinePatchFile(name) -> name.dropLast(5)
+    name.endsWith(".png", ignoreCase = true) -> name.dropLast(4)
+    else -> name
+}.ifEmpty { "image" }
+
+/** 所有候选名都以 .9.png 结尾，确保 Android 构建链按点九资源处理。 */
+fun ninePatchOutputName(sourceName: String, index: Int): String {
+    val base = ninePatchBaseName(sourceName)
+    return if (index == 0) "$base.9.png" else "$base-$index.9.png"
+}
+
+/** 为普通 PNG 或已有 .9.png 选择不覆盖自身、也不覆盖其他文件的新输出名。 */
+fun nextAvailableNinePatchFile(source: File): File {
+    val parent = source.absoluteFile.parentFile
+        ?: throw IOException("无法确定输出目录")
+    var index = 0
+    while (true) {
+        val candidate = File(parent, ninePatchOutputName(source.name, index))
+        if (!candidate.exists() && candidate.absoluteFile != source.absoluteFile) return candidate
+        index++
+    }
 }
 
 /** 写入 .9.png 到任意输出流（SAF 导出场景）。 */
 fun writeNinePatch(out: OutputStream, content: Bitmap, guide: NinePatchGuide) {
     val bmp = renderNinePatch(content, guide)
     try {
-        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+            throw IOException("PNG 编码失败")
+        }
     } finally {
         bmp.recycle()
     }

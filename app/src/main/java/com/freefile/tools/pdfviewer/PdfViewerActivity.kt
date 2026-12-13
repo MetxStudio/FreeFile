@@ -9,8 +9,15 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.lifecycleScope
 import com.freefile.ui.theme.FreeFileTheme
+import com.freefile.vfs.LocalFileMaterializer
 import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * PDF 查看器入口：PDF 的 Uri/路径由外部传入（OpenWithActivity / 其他 App / Intent）。
@@ -26,6 +33,9 @@ class PdfViewerActivity : AppCompatActivity() {
 
     /** 用 Compose State 持有 Uri，便于 onNewIntent 时更新 UI。 */
     private val pdfUriState = mutableStateOf<Uri?>(null)
+    private val documentKeyState = mutableStateOf<String?>(null)
+    private var temporaryPdf: File? = null
+    private var materializationJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,6 +45,7 @@ class PdfViewerActivity : AppCompatActivity() {
             FreeFileTheme {
                 PdfViewerScreen(
                     externalUri = pdfUriState.value,
+                    documentKey = documentKeyState.value,
                     onBack = { finish() }
                 )
             }
@@ -48,9 +59,40 @@ class PdfViewerActivity : AppCompatActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        materializationJob?.cancel()
+        val sourcePath = intent?.getStringExtra(EXTRA_PDF_PATH)
+        if (sourcePath != null && LocalFileMaterializer.requiresLocalFile(sourcePath)) {
+            documentKeyState.value = sourcePath
+            materializationJob = lifecycleScope.launch {
+                try {
+                    val local = withContext(Dispatchers.IO) {
+                        LocalFileMaterializer.materialize(this@PdfViewerActivity, sourcePath, "pdf-viewer")
+                    }
+                    if (temporaryPdf != local) temporaryPdf?.delete()
+                    temporaryPdf = local
+                    pdfUriState.value = Uri.fromFile(local)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (t: Throwable) {
+                    android.widget.Toast.makeText(
+                        this@PdfViewerActivity,
+                        getString(com.freefile.R.string.media_open_failed) + ": " + (t.message ?: ""),
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            return
+        }
         val uri = extractUriFromIntent(intent) ?: return
         ensureReadPermission(this, uri)
+        documentKeyState.value = sourcePath ?: uri.toString()
         pdfUriState.value = uri
+    }
+
+    override fun onDestroy() {
+        temporaryPdf?.delete()
+        temporaryPdf = null
+        super.onDestroy()
     }
 
     /**

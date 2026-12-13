@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -51,12 +52,18 @@ fun AddNetworkDialog(
     var domain by remember { mutableStateOf("") }
 
     fun defaultsFor(t: String) {
+        useSsl = when (t) {
+            RemoteTypes.FTPS -> true
+            RemoteTypes.WEBDAV, RemoteTypes.S3 -> useSsl
+            else -> false
+        }
         port = RemoteTypes.defaultPort(t, useSsl).toString()
         basePath = ""
     }
 
     val valid = name.isNotBlank() && host.isNotBlank() &&
-        (type != RemoteTypes.SMB || basePath.isNotBlank())
+        (type != RemoteTypes.SMB || basePath.isNotBlank()) &&
+        (type != RemoteTypes.SFTP || username.isNotBlank())
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -67,7 +74,10 @@ fun AddNetworkDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // 类型选择
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     RemoteTypes.ALL.forEach { t ->
                         FilterChip(
                             selected = type == t,
@@ -142,14 +152,21 @@ fun AddNetworkDialog(
                         label = { Text(stringResource(R.string.net_webdav_prefix)) },
                         modifier = Modifier.fillMaxWidth(), singleLine = true
                     )
+                    RemoteTypes.SFTP -> OutlinedTextField(
+                        value = basePath, onValueChange = { basePath = it },
+                        label = { Text(stringResource(R.string.net_sftp_root)) },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true
+                    )
                 }
 
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Checkbox(checked = useSsl, onCheckedChange = {
-                        useSsl = it
-                        port = RemoteTypes.defaultPort(type, it).toString()
-                    })
-                    Text(stringResource(R.string.net_use_ssl), style = MaterialTheme.typography.bodySmall)
+                if (type == RemoteTypes.WEBDAV || type == RemoteTypes.FTP || type == RemoteTypes.S3) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Checkbox(checked = useSsl, onCheckedChange = {
+                            useSsl = it
+                            port = RemoteTypes.defaultPort(type, it).toString()
+                        })
+                        Text(stringResource(R.string.net_use_ssl), style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         },

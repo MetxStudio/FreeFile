@@ -146,6 +146,7 @@ import com.freefile.operations.TransferManager
 import com.freefile.search.IndexState
 import com.freefile.search.SearchEngine
 import com.freefile.ui.core.DualPaneLayout
+import com.freefile.ui.core.MainViewPreferences
 import com.freefile.ui.core.PaneNavBar
 import com.freefile.ui.core.FilePane
 import com.freefile.ui.dialogs.BatchRenameDialog
@@ -209,7 +210,8 @@ private sealed interface PendingAction {
         val kind: OpKind,
         val entries: List<VfsEntry>,
         val targetDir: String,
-        val conflicts: List<Conflict>
+        val conflicts: List<Conflict>,
+        val sourceVm: FileViewModel
     ) : PendingAction
 }
 
@@ -231,7 +233,9 @@ fun MainScreen() {
 
     var activePane by remember { mutableStateOf(Pane.LEFT) }
     var pending by remember { mutableStateOf<PendingAction?>(null) }
-    var dividerPosition by remember { mutableStateOf(0.5f) }
+    var dividerPosition by remember {
+        mutableStateOf(MainViewPreferences.dividerPosition(context))
+    }
     // 右窗格临时隐藏/显示（单窗口模式）
     var showRightPane by remember { mutableStateOf(true) }
     // 设置/脚本/快传已改为独立 Activity（见 SettingsActivity / ScriptActivity / TransferActivity）
@@ -482,7 +486,8 @@ fun MainScreen() {
         entries: List<VfsEntry>,
         targetDir: String,
         conflicts: List<Conflict>,
-        resolution: ConflictResolution
+        resolution: ConflictResolution,
+        sourceVm: FileViewModel = activeVm
     ) {
         val sourceDir = entries.firstOrNull()?.path?.substringBeforeLast('/')
         when (kind) {
@@ -503,16 +508,33 @@ fun MainScreen() {
             }
             else -> {}
         }
-        activeVm.clearSelection()
+        sourceVm.clearSelection()
     }
 
-    /** 发起跨窗格复制/移动（预检冲突）。 */
-    fun startTransfer(kind: OpKind) {
-        val entries = activeVm.selectedEntries()
+    /** 发起跨窗格复制/移动或拖放移动，统一走现有冲突预检与 TransferManager。 */
+    fun startTransfer(
+        kind: OpKind,
+        entries: List<VfsEntry> = activeVm.selectedEntries(),
+        targetDir: String = otherVm.ui.value.path,
+        sourceVm: FileViewModel = activeVm
+    ) {
         if (entries.isEmpty()) return
-        val targetDir = otherVm.ui.value.path
         if (targetDir.isBlank()) {
             toast(context.getString(R.string.msg_other_pane_empty))
+            return
+        }
+        if (kind == OpKind.MOVE && entries.any {
+                it.isDirectory && isSameOrDescendantPath(targetDir, it.path)
+            }
+        ) {
+            toast(context.getString(R.string.msg_drag_into_itself))
+            return
+        }
+        if (kind == OpKind.MOVE && entries.all {
+                sameFilePath(sourceDirectory(it.path), targetDir)
+            }
+        ) {
+            toast(context.getString(R.string.msg_drag_same_directory))
             return
         }
         scope.launch {
@@ -521,9 +543,16 @@ fun MainScreen() {
                     FileOperations.detectConflicts(entries, targetDir)
                 }
                 if (conflicts.isEmpty()) {
-                    doTransfer(kind, entries, targetDir, emptyList(), ConflictResolution.OverwriteAll)
+                    doTransfer(
+                        kind,
+                        entries,
+                        targetDir,
+                        emptyList(),
+                        ConflictResolution.OverwriteAll,
+                        sourceVm
+                    )
                 } else {
-                    pending = PendingAction.Conflicts(kind, entries, targetDir, conflicts)
+                    pending = PendingAction.Conflicts(kind, entries, targetDir, conflicts, sourceVm)
                 }
             } catch (e: Exception) {
                 toast(context.getString(R.string.msg_precheck_failed, e.message ?: ""))
@@ -743,7 +772,8 @@ fun MainScreen() {
                             TaskProgressCard(
                                 task = task,
                                 onCancel = { TransferManager.cancel(it) },
-                                onDismiss = { TransferManager.dismiss(it) }
+                                onDismiss = { TransferManager.dismiss(it) },
+                                onRetry = { TransferManager.retry(it) }
                             )
                         }
 
@@ -837,7 +867,10 @@ fun MainScreen() {
                 if (showRightPane) {
                         DualPaneLayout(
                             dividerPosition = dividerPosition,
-                            onDividerPositionChange = { dividerPosition = it },
+                            onDividerPositionChange = {
+                                dividerPosition = it
+                                MainViewPreferences.saveDividerPosition(context, it)
+                            },
                             leftPane = {
                                 FilePane(
                                     vm = leftVm,
@@ -846,6 +879,9 @@ fun MainScreen() {
                                     onOpenFile = { entry ->
                                         // 需求：点击文件弹出「打开方式」Activity（分享/系统打开/内置 6 选项）
                                         launchOpenWith(entry)
+                                    },
+                                    onDropEntries = { entries, targetDir ->
+                                        startTransfer(OpKind.MOVE, entries, targetDir, activeVm)
                                     },
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -856,6 +892,9 @@ fun MainScreen() {
                                     isActive = activePane == Pane.RIGHT,
                                     onActivate = { activePane = Pane.RIGHT },
                                     onOpenFile = { entry -> launchOpenWith(entry) },
+                                    onDropEntries = { entries, targetDir ->
+                                        startTransfer(OpKind.MOVE, entries, targetDir, activeVm)
+                                    },
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -867,6 +906,9 @@ fun MainScreen() {
                             isActive = true,
                             onActivate = { activePane = Pane.LEFT },
                             onOpenFile = { entry -> launchOpenWith(entry) },
+                            onDropEntries = { entries, targetDir ->
+                                startTransfer(OpKind.MOVE, entries, targetDir, activeVm)
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -1088,7 +1130,14 @@ fun MainScreen() {
                 kindLabel = if (action.kind == OpKind.COPY) copyLabel else moveLabel,
                 conflicts = action.conflicts,
                 onResolve = { resolution ->
-                    doTransfer(action.kind, action.entries, action.targetDir, action.conflicts, resolution)
+                    doTransfer(
+                        action.kind,
+                        action.entries,
+                        action.targetDir,
+                        action.conflicts,
+                        resolution,
+                        action.sourceVm
+                    )
                     pending = null
                 },
                 onDismiss = { pending = null }
@@ -2114,6 +2163,26 @@ private fun TypeChip(
 
 /** "再按一次退出"的有效时间窗（毫秒）。 */
 private const val EXIT_CONFIRM_WINDOW_MS = 3000L
+
+private fun normalizedFilePath(path: String): String = path.trimEnd('/').ifEmpty { "/" }
+
+private fun sameFilePath(first: String, second: String): Boolean =
+    normalizedFilePath(first) == normalizedFilePath(second)
+
+private fun isSameOrDescendantPath(path: String, directory: String): Boolean {
+    val child = normalizedFilePath(path)
+    val parent = normalizedFilePath(directory)
+    return child == parent || child.startsWith("$parent/")
+}
+
+private fun sourceDirectory(path: String): String {
+    if (path.startsWith("remote://")) {
+        val rest = path.removePrefix("remote://").trimEnd('/')
+        if (!rest.contains('/')) return normalizedFilePath(path)
+        return "remote://" + rest.substringBeforeLast('/')
+    }
+    return path.trimEnd('/').substringBeforeLast('/').ifEmpty { "/" }
+}
 
 /** 向上解包 ContextWrapper，取出宿主 Activity。 */
 private tailrec fun Context.findActivity(): Activity? = when (this) {

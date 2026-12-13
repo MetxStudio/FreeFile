@@ -224,13 +224,50 @@ interface NetworkLocationDao {
 
 // ==================== Database ====================
 
+/** 传输任务持久化记录：杀进程后可恢复提示并支持重试。 */
+@Entity(tableName = "transfer_tasks")
+data class TransferTaskEntity(
+    @PrimaryKey val id: Long,
+    val kind: String,
+    val title: String,
+    val state: String,
+    val currentFile: String = "",
+    val filesDone: Int = 0,
+    val totalFiles: Int = 0,
+    val bytesDone: Long = 0,
+    val totalBytes: Long = 0,
+    val error: String? = null,
+    val createdAt: Long = 0,
+    val updatedAt: Long = 0,
+    /** 重试所需参数（JSON）。 */
+    val payload: String = ""
+)
+
+@Dao
+interface TransferTaskDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(task: TransferTaskEntity)
+
+    @Query("SELECT * FROM transfer_tasks WHERE id = :id")
+    suspend fun get(id: Long): TransferTaskEntity?
+
+    @Query("SELECT * FROM transfer_tasks WHERE state = 'RUNNING'")
+    suspend fun getRunning(): List<TransferTaskEntity>
+
+    @Query("DELETE FROM transfer_tasks WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM transfer_tasks WHERE state != 'RUNNING'")
+    suspend fun clearFinished()
+}
+
 @Database(
     entities = [
         TabSession::class, Bookmark::class, History::class,
         TrashItem::class, RecentFile::class, SearchIndexEntry::class,
-        NetworkLocation::class
+        NetworkLocation::class, TransferTaskEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class FreeFileDatabase : RoomDatabase() {
@@ -241,6 +278,7 @@ abstract class FreeFileDatabase : RoomDatabase() {
     abstract fun recentDao(): RecentDao
     abstract fun searchIndexDao(): SearchIndexDao
     abstract fun networkLocationDao(): NetworkLocationDao
+    abstract fun transferTaskDao(): TransferTaskDao
 
     companion object {
         @Volatile private var instance: FreeFileDatabase? = null

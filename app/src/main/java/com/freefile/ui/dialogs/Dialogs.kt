@@ -2157,8 +2157,11 @@ fun CompressDialog(
     // 切换格式时同步更新目标路径扩展名
     fun updateExtension(newFormat: CompressionEngine.Format) {
         val path = text
-        val dotIdx = path.lastIndexOf('.')
-        val base = if (dotIdx > 0) path.substring(0, dotIdx) else path
+        val oldExtension = CompressionEngine.Format.entries
+            .map { it.extension }
+            .sortedByDescending { it.length }
+            .firstOrNull { path.endsWith(".$it", ignoreCase = true) }
+        val base = if (oldExtension != null) path.dropLast(oldExtension.length + 1) else path
         text = "$base.${newFormat.extension}"
     }
 
@@ -2386,7 +2389,8 @@ fun ConflictDialog(
 fun TaskProgressCard(
     task: com.freefile.operations.TransferManager.Task,
     onCancel: (Long) -> Unit,
-    onDismiss: (Long) -> Unit
+    onDismiss: (Long) -> Unit,
+    onRetry: (Long) -> Unit = {}
 ) {
     val p = task.progress
     Card(
@@ -2446,17 +2450,30 @@ fun TaskProgressCard(
                     color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelMedium
                 )
-                com.freefile.operations.TaskState.CANCELLED -> Text(
-                    stringResource(R.string.status_cancelled),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelMedium
-                )
-                com.freefile.operations.TaskState.FAILED -> Text(
-                    stringResource(R.string.status_failed, p.error ?: "-"),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 2
-                )
+                com.freefile.operations.TaskState.CANCELLED -> Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        stringResource(R.string.status_cancelled),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { onRetry(p.taskId) }) {
+                        Text(stringResource(R.string.task_retry))
+                    }
+                }
+                com.freefile.operations.TaskState.FAILED -> Column {
+                    Text(
+                        stringResource(R.string.status_failed, p.error ?: "-"),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 2
+                    )
+                    TextButton(onClick = { onRetry(p.taskId) }) {
+                        Text(stringResource(R.string.task_retry))
+                    }
+                }
             }
         }
     }

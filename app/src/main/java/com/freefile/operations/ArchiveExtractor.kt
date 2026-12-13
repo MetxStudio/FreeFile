@@ -1,6 +1,8 @@
 package com.freefile.operations
 
 import com.freefile.vfs.ArchiveEngine
+import io.airlift.compress.zstd.ZstdInputStream
+import net.jpountz.lz4.LZ4FrameInputStream
 import com.freefile.vfs.VfsException
 import kotlinx.coroutines.CancellationException
 import java.io.BufferedInputStream
@@ -117,13 +119,16 @@ object ArchiveExtractor {
             }
             name.endsWith(".tar") || name.endsWith(".tar.gz") || name.endsWith(".tgz") ||
                 name.endsWith(".tar.bz2") || name.endsWith(".tbz2") ||
-                name.endsWith(".tar.xz") || name.endsWith(".txz") -> {
+                name.endsWith(".tar.xz") || name.endsWith(".txz") ||
+                name.endsWith(".tar.zst") || name.endsWith(".tar.lz4") -> {
                 val raw = BufferedInputStream(f.inputStream())
                 val tin = when {
                     name.endsWith(".tar") -> TarArchiveInputStream(raw)
                     name.endsWith(".tar.gz") || name.endsWith(".tgz") -> TarArchiveInputStream(GzipCompressorInputStream(raw))
                     name.endsWith(".tar.bz2") || name.endsWith(".tbz2") -> TarArchiveInputStream(BZip2CompressorInputStream(raw))
-                    else -> TarArchiveInputStream(XZCompressorInputStream(raw))
+                    name.endsWith(".tar.xz") || name.endsWith(".txz") -> TarArchiveInputStream(XZCompressorInputStream(raw))
+                    name.endsWith(".tar.zst") -> TarArchiveInputStream(ZstdInputStream(raw))
+                    else -> TarArchiveInputStream(LZ4FrameInputStream(raw))
                 }
                 tin.use { stream ->
                     var e = stream.nextTarEntry
@@ -146,12 +151,17 @@ object ArchiveExtractor {
                     }
                 }
             }
-            name.endsWith(".gz") || name.endsWith(".bz2") || name.endsWith(".xz") -> {
+            name.endsWith(".gz") || name.endsWith(".bz2") || name.endsWith(".xz") ||
+                name.endsWith(".zst") || name.endsWith(".lz4") -> {
                 // 单文件压缩：还原为去扩展名的单个文件
                 checkCancel(isCancelled)
                 val outName = ArchiveEngine.run {
                     // 复用单文件名推导
-                    listOf(".tar.gz" to 7, ".tar.bz2" to 8, ".tar.xz" to 7, ".gz" to 3, ".bz2" to 4, ".xz" to 3)
+                    listOf(
+                        ".tar.gz" to 7, ".tar.bz2" to 8, ".tar.xz" to 7,
+                        ".tar.zst" to 8, ".tar.lz4" to 8, ".gz" to 3,
+                        ".bz2" to 4, ".xz" to 3, ".zst" to 4, ".lz4" to 4
+                    )
                         .firstOrNull { name.endsWith(it.first) }
                         ?.let { f.name.dropLast(it.second) }
                         ?: "${f.name}.out"
@@ -160,7 +170,9 @@ object ArchiveExtractor {
                 val input = when {
                     name.endsWith(".gz") -> GzipCompressorInputStream(raw)
                     name.endsWith(".bz2") -> BZip2CompressorInputStream(raw)
-                    else -> XZCompressorInputStream(raw)
+                    name.endsWith(".xz") -> XZCompressorInputStream(raw)
+                    name.endsWith(".zst") -> ZstdInputStream(raw)
+                    else -> LZ4FrameInputStream(raw)
                 }
                 input.use { i ->
                     val out = File(dest, outName)

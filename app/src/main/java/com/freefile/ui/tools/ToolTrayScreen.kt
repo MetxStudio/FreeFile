@@ -3,7 +3,11 @@ package com.freefile.ui.tools
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
+import android.util.LruCache
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -34,6 +39,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GetApp
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -60,24 +66,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.freefile.R
-import com.freefile.data.externaltools.ExternalToolsStore
+import com.freefile.tools.ToolGroup
+import com.freefile.tools.ToolRegistration
+import com.freefile.tools.ToolRegistry
+import com.freefile.tools.ToolUsageStore
 import com.freefile.vfs.ArchiveEngine
 import com.freefile.vfs.EngineSelector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
 
 /**
@@ -105,25 +116,29 @@ fun ToolTrayScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val usageStore = remember { ToolUsageStore(context) }
 
-    var tools by remember { mutableStateOf<List<ToolInfo>>(emptyList()) }
+    var tools by remember { mutableStateOf<List<ToolRegistration>>(emptyList()) }
+    var recentIds by remember { mutableStateOf(usageStore.recentIds()) }
+    var searchQuery by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     var parseError by remember { mutableStateOf<String?>(null) }
     var workingId by remember { mutableStateOf<String?>(null) }
     var stateVersion by remember { mutableStateOf(0) }
-    var intentEditTarget by remember { mutableStateOf<ToolInfo?>(null) }
+    var intentEditTarget by remember { mutableStateOf<ToolRegistration?>(null) }
 
     // 待传递文件信息列表（文件路由模式）
     var pendingFileInfos by remember { mutableStateOf<List<PendingFileInfo>>(emptyList()) }
     var showPendingFile by remember { mutableStateOf(true) }
 
     // 工具列表模式（两种入口都走同一个列表）
-    LaunchedEffect(Unit) {
+    LaunchedEffect(pendingFilePaths) {
         loading = true
         parseError = null
         try {
-            val parsed = withContext(Dispatchers.IO) { parseIndex(context) }
-            tools = parsed
+            tools = withContext(Dispatchers.IO) {
+                ToolRegistry.load(context, pendingFilePaths)
+            }
         } catch (e: Exception) {
             parseError = e.message ?: e.toString()
         } finally {
@@ -199,6 +214,25 @@ fun ToolTrayScreen(
         intent.addCategory(android.content.Intent.CATEGORY_DEFAULT)
     }
 
+    val filteredTools = tools.filter { tool ->
+        searchQuery.isBlank() || tool.name.contains(searchQuery.trim(), ignoreCase = true) ||
+            tool.description.contains(searchQuery.trim(), ignoreCase = true)
+    }
+    val recentIdSet = recentIds.toSet()
+    val recentTools = recentIds.mapNotNull { id -> filteredTools.firstOrNull { it.id == id } }
+    val remainingTools = filteredTools.filterNot { it.id in recentIdSet }
+    val sections = buildList {
+        if (recentTools.isNotEmpty()) {
+            add(ToolSection("recent", context.getString(R.string.tool_tray_recent), recentTools))
+        }
+        ToolGroup.values().forEach { group ->
+            val groupTools = remainingTools.filter { it.group == group }
+            if (groupTools.isNotEmpty()) {
+                add(ToolSection(group.name, context.getString(group.labelRes), groupTools))
+            }
+        }
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
@@ -233,7 +267,9 @@ fun ToolTrayScreen(
                         scope.launch {
                             loading = true
                             try {
-                                tools = withContext(Dispatchers.IO) { parseIndex(context) }
+                                tools = withContext(Dispatchers.IO) {
+                                    ToolRegistry.load(context, pendingFilePaths)
+                                }
                                 parseError = null
                                 toast(context.getString(R.string.tool_tray_refreshed))
                             } catch (e: Exception) {
@@ -304,9 +340,29 @@ fun ToolTrayScreen(
                             ),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            item(key = "tool_search") {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    label = { Text(stringResource(R.string.tool_tray_search_hint)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                                    trailingIcon = {
+                                        if (searchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { searchQuery = "" }) {
+                                                Icon(
+                                                    Icons.Rounded.Close,
+                                                    stringResource(R.string.tool_tray_clear_search)
+                                                )
+                                            }
+                                        }
+                                    }
+                                )
+                            }
                             // 待传递文件信息面板（文件路由模式）
                             if (pendingFileInfos.isNotEmpty()) {
-                                item {
+                                item(key = "pending_files") {
                                     PendingFilePanel(
                                         infos = pendingFileInfos,
                                         expanded = showPendingFile,
@@ -314,71 +370,123 @@ fun ToolTrayScreen(
                                     )
                                 }
                             }
-                            items(tools, key = { it.id }) { tool ->
-                                ToolCard(
-                                    tool = tool,
-                                    working = workingId == tool.id,
-                                    stateVersion = stateVersion,
-                                    onExtract = {
-                                        scope.launch {
-                                            workingId = tool.id
-                                            try {
-                                                val msg = withContext(Dispatchers.IO) {
-                                                    extractTool(context, tool)
-                                                }
-                                                toast(msg)
-                                            } catch (e: Exception) {
-                                                toast(context.getString(
-                                                    R.string.tool_tray_extract_failed,
-                                                    e.message ?: ""
-                                                ))
-                                            } finally {
-                                                workingId = null
-                                                stateVersion++
-                                            }
-                                        }
-                                    },
-                                    onInstall = {
-                                        scope.launch {
-                                            workingId = tool.id
-                                            try {
-                                                val msg = withContext(Dispatchers.IO) {
-                                                    installTool(context, tool)
-                                                }
-                                                toast(msg)
-                                            } catch (e: Exception) {
-                                                toast(context.getString(
-                                                    R.string.tool_tray_install_failed,
-                                                    e.message ?: ""
-                                                ))
-                                            } finally {
-                                                workingId = null
-                                                stateVersion++
-                                            }
-                                        }
-                                    },
-                                    onLaunch = {
-                                        scope.launch {
-                                            try {
-                                                val msg = withContext(Dispatchers.IO) {
-                                                    launchTool(
-                                                        context, tool,
-                                                        passFile = pendingFilePaths.isNotEmpty()
-                                                    ) { intent ->
-                                                        attachPendingFileToIntent(intent)
+                            if (sections.isEmpty()) {
+                                item(key = "no_search_results") {
+                                    Text(
+                                        stringResource(R.string.tool_tray_search_no_results),
+                                        modifier = Modifier.padding(24.dp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            sections.forEach { section ->
+                                item(key = "header:${section.key}") {
+                                    Text(
+                                        section.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+                                    )
+                                }
+                                items(
+                                    section.tools,
+                                    key = { "${section.key}:${it.id}" }
+                                ) { tool ->
+                                    ToolCard(
+                                        tool = tool,
+                                        working = workingId == tool.id,
+                                        stateVersion = stateVersion,
+                                        onExtract = {
+                                            val external = tool.external
+                                            if (external != null) {
+                                                scope.launch {
+                                                    workingId = tool.id
+                                                    try {
+                                                        val msg = withContext(Dispatchers.IO) {
+                                                            extractTool(context, external)
+                                                        }
+                                                        toast(msg)
+                                                    } catch (e: Exception) {
+                                                        toast(context.getString(
+                                                            R.string.tool_tray_extract_failed,
+                                                            e.message ?: ""
+                                                        ))
+                                                    } finally {
+                                                        workingId = null
+                                                        stateVersion++
                                                     }
                                                 }
-                                                if (msg.isNotEmpty()) toast(msg)
-                                            } catch (e: Exception) {
-                                                toast(context.getString(
-                                                    R.string.tool_tray_launch_failed,
-                                                    e.message ?: ""
-                                                ))
                                             }
-                                        }
-                                    },
-                                    onEditIntent = { intentEditTarget = tool }
-                                )
+                                        },
+                                        onInstall = {
+                                            val external = tool.external
+                                            if (external != null) {
+                                                scope.launch {
+                                                    workingId = tool.id
+                                                    try {
+                                                        val msg = withContext(Dispatchers.IO) {
+                                                            installTool(context, external)
+                                                        }
+                                                        toast(msg)
+                                                    } catch (e: Exception) {
+                                                        toast(context.getString(
+                                                            R.string.tool_tray_install_failed,
+                                                            e.message ?: ""
+                                                        ))
+                                                    } finally {
+                                                        workingId = null
+                                                        stateVersion++
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onLaunch = {
+                                            scope.launch {
+                                                try {
+                                                    val msg = withContext(Dispatchers.IO) {
+                                                        val external = tool.external
+                                                        if (external != null) {
+                                                            launchTool(
+                                                                context,
+                                                                external,
+                                                                passFile = pendingFilePaths.isNotEmpty()
+                                                            ) { intent ->
+                                                                attachPendingFileToIntent(intent)
+                                                            }
+                                                        } else {
+                                                            val intent = tool.createIntent
+                                                                ?.invoke(context, pendingFilePaths)
+                                                            if (intent == null) {
+                                                                context.getString(
+                                                                    R.string.tool_tray_launch_no_intent,
+                                                                    tool.name
+                                                                )
+                                                            } else {
+                                                                if (tool.attachPendingFiles) {
+                                                                    attachPendingFileToIntent(intent)
+                                                                }
+                                                                context.startActivity(intent)
+                                                                ""
+                                                            }
+                                                        }
+                                                    }
+                                                    if (msg.isEmpty()) {
+                                                        recentIds = usageStore.markUsed(tool.id)
+                                                    } else {
+                                                        toast(msg)
+                                                    }
+                                                } catch (e: Exception) {
+                                                    toast(context.getString(
+                                                        R.string.tool_tray_launch_failed,
+                                                        e.message ?: ""
+                                                    ))
+                                                }
+                                            }
+                                        },
+                                        onEditIntent = { intentEditTarget = tool }
+                                    )
+                                }
                             }
                         }
                     }
@@ -388,25 +496,32 @@ fun ToolTrayScreen(
 
     // Intent 自定义配置弹窗
     intentEditTarget?.let { target ->
-        IntentEditDialog(
-            tool = target,
-            onConfirm = { pkg, cls, action, category, data, extra, flags ->
-                tools = tools.map {
-                    if (it.id == target.id) it.copy(
-                        packageName = pkg.ifBlank { it.packageName },
-                        launchActivity = cls,
-                        intentAction = action,
-                        intentCategory = category,
-                        intentData = data,
-                        intentExtra = extra,
-                        intentFlags = flags
-                    ) else it
-                }
-                intentEditTarget = null
-                toast(context.getString(R.string.tool_tray_intent_saved))
-            },
-            onDismiss = { intentEditTarget = null }
-        )
+        target.external?.let { external ->
+            IntentEditDialog(
+                tool = external,
+                onConfirm = { pkg, cls, action, category, data, extra, flags ->
+                    tools = tools.map {
+                        val info = it.external
+                        if (it.id == target.id && info != null) {
+                            it.copy(
+                                external = info.copy(
+                                    packageName = pkg.ifBlank { info.packageName },
+                                    launchActivity = cls,
+                                    intentAction = action,
+                                    intentCategory = category,
+                                    intentData = data,
+                                    intentExtra = extra,
+                                    intentFlags = flags
+                                )
+                            )
+                        } else it
+                    }
+                    intentEditTarget = null
+                    toast(context.getString(R.string.tool_tray_intent_saved))
+                },
+                onDismiss = { intentEditTarget = null }
+            )
+        }
     }
 }
 
@@ -1121,7 +1236,7 @@ private fun computePendingFileInfo(context: Context, path: String): PendingFileI
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ToolCard(
-    tool: ToolInfo,
+    tool: ToolRegistration,
     working: Boolean,
     stateVersion: Int,
     onExtract: () -> Unit,
@@ -1130,9 +1245,18 @@ private fun ToolCard(
     onEditIntent: () -> Unit
 ) {
     val context = LocalContext.current
-    val extracted = remember(tool.id, stateVersion) { extractedFile(context, tool).exists() }
-    val installed = remember(tool.id, tool.packageName, stateVersion) {
-        isInstalled(context, tool.packageName)
+    val external = tool.external
+    val extracted = remember(tool.id, external?.apkFile, stateVersion) {
+        external?.let { extractedFile(context, it).exists() } == true
+    }
+    val installed = remember(tool.id, external?.packageName, stateVersion) {
+        external?.let { isInstalled(context, it.packageName) } == true
+    }
+    val available = if (external == null) tool.available else installed
+    val unavailableReason = when {
+        available -> null
+        external != null -> stringResource(R.string.tool_tray_unavailable_not_installed)
+        else -> tool.unavailableReason
     }
 
     ElevatedCard(
@@ -1141,11 +1265,11 @@ private fun ToolCard(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Rounded.Apps,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(28.dp)
+                ToolIcon(
+                    tool = tool,
+                    installed = installed,
+                    stateVersion = stateVersion,
+                    available = available
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -1153,12 +1277,14 @@ private fun ToolCard(
                         tool.name,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
+                        color = if (available) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (tool.version.isNotBlank()) {
+                    if (!external?.version.isNullOrBlank()) {
                         Text(
-                            "v${tool.version}",
+                            "v${external?.version}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1178,48 +1304,55 @@ private fun ToolCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                StatusChip(
-                    text = stringResource(R.string.tool_tray_status_extracted),
-                    ok = extracted
-                )
-                StatusChip(
-                    text = stringResource(R.string.tool_tray_status_installed),
-                    ok = installed
+            if (external != null) {
+                Spacer(Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatusChip(
+                        text = stringResource(R.string.tool_tray_status_extracted),
+                        ok = extracted
+                    )
+                    StatusChip(
+                        text = stringResource(R.string.tool_tray_status_installed),
+                        ok = installed
+                    )
+                }
+            }
+            if (unavailableReason != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    unavailableReason,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Spacer(Modifier.height(10.dp))
-            // Item 1 改进：按钮分两行，避免水平方向挤在一行
-            // 第 1 行：解压 + 安装
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = onExtract,
-                    enabled = !working,
-                    modifier = Modifier.weight(1f)
+            if (external != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Download, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.tool_tray_btn_extract))
+                    OutlinedButton(
+                        onClick = onExtract,
+                        enabled = !working,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Download, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.tool_tray_btn_extract))
+                    }
+                    OutlinedButton(
+                        onClick = onInstall,
+                        enabled = !working && extracted,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.GetApp, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.tool_tray_btn_install))
+                    }
                 }
-                OutlinedButton(
-                    onClick = onInstall,
-                    enabled = !working && extracted,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Rounded.GetApp, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.tool_tray_btn_install))
-                }
+                Spacer(Modifier.height(6.dp))
             }
-            Spacer(Modifier.height(6.dp))
-            // 第 2 行：启动 + 设置启动参数
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1227,25 +1360,88 @@ private fun ToolCard(
             ) {
                 Button(
                     onClick = onLaunch,
-                    enabled = !working && installed,
+                    enabled = !working && available,
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Rounded.OpenInNew, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(stringResource(R.string.tool_tray_btn_launch))
                 }
-                OutlinedButton(
-                    onClick = onEditIntent,
-                    enabled = !working,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Rounded.Settings, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.tool_tray_edit_intent))
+                if (external != null) {
+                    OutlinedButton(
+                        onClick = onEditIntent,
+                        enabled = !working,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Settings, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.tool_tray_edit_intent))
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ToolIcon(
+    tool: ToolRegistration,
+    installed: Boolean,
+    stateVersion: Int,
+    available: Boolean
+) {
+    val packageName = tool.external?.packageName.orEmpty()
+    val appIcon = if (installed && packageName.isNotBlank()) {
+        rememberPackageToolIcon(packageName, stateVersion)
+    } else {
+        null
+    }
+    val tint = if (available) MaterialTheme.colorScheme.primary
+    else MaterialTheme.colorScheme.onSurfaceVariant
+    if (appIcon != null) {
+        Image(
+            bitmap = appIcon,
+            contentDescription = null,
+            modifier = Modifier.size(32.dp)
+        )
+    } else {
+        Icon(
+            tool.icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(28.dp)
+        )
+    }
+}
+
+private val packageToolIconCache = object : LruCache<String, ImageBitmap>(48) {}
+
+@Composable
+private fun rememberPackageToolIcon(packageName: String, stateVersion: Int): ImageBitmap? {
+    val context = LocalContext.current.applicationContext
+    return produceState<ImageBitmap?>(
+        initialValue = packageToolIconCache.get(packageName),
+        packageName,
+        stateVersion
+    ) {
+        value = packageToolIconCache.get(packageName)
+        if (value == null) {
+            val icon = withContext(Dispatchers.IO) {
+                try {
+                    val drawable = context.packageManager.getApplicationIcon(packageName)
+                    val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(bitmap)
+                    drawable.setBounds(0, 0, 96, 96)
+                    drawable.draw(canvas)
+                    bitmap.asImageBitmap()
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+            if (icon != null) packageToolIconCache.put(packageName, icon)
+            value = icon
+        }
+    }.value
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1469,74 +1665,13 @@ private fun IntentEditDialog(
 
 // ==================== 数据模型与工具方法 ====================
 
-/**
- * 工具条目（来自 index.json）。
- *
- * [intentAction]/[intentCategory]/[intentData]/[intentExtra]/[intentFlags]
- *  为「启动参数」面板中的可编辑字段，默认空（表示用系统 Launcher Intent）。
- *  用户可在每个工具的「设置启动参数」中覆盖，由 [launchTool] 在构建 Intent 时应用。
- */
-data class ToolInfo(
-    val id: String,
-    val name: String,
-    val apkFile: String,
-    val packageName: String,
-    val launchActivity: String,
-    val version: String,
-    val description: String,
-    val intentAction: String = "",
-    val intentCategory: String = "",
-    val intentData: String = "",
-    val intentExtra: String = "",   // key=value, multiple lines
-    val intentFlags: String = ""    // e.g. "FLAG_ACTIVITY_NEW_TASK|FLAG_GRANT_READ_URI_PERMISSION"
+typealias ToolInfo = com.freefile.tools.ToolInfo
+
+private data class ToolSection(
+    val key: String,
+    val label: String,
+    val tools: List<ToolRegistration>
 )
-
-/** 解析 assets/apk/index.json 为工具列表。 */
-private fun parseIndex(context: Context): List<ToolInfo> {
-    val json = context.assets.open("apk/index.json").use { it.readBytes().toString(Charsets.UTF_8) }
-    val root = JSONObject(json)
-    val arr = root.optJSONArray("tools") ?: return emptyList()
-    val list = ArrayList<ToolInfo>(arr.length())
-    for (i in 0 until arr.length()) {
-        val o = arr.optJSONObject(i) ?: continue
-        list += toolFromJson(o)
-    }
-    val external = try {
-        ExternalToolsStore(context).read()
-    } catch (e: Exception) {
-        // 未授权时仍展示内置工具；用户可通过顶栏授权按钮选择 /FreeFile/Data。
-        null
-    }
-    if (external.isNullOrBlank()) return list
-    val externalRoot = JSONObject(external)
-    val externalArray = externalRoot.optJSONArray("tools") ?: return list
-    val externalTools = ArrayList<ToolInfo>(externalArray.length())
-    for (i in 0 until externalArray.length()) {
-        externalArray.optJSONObject(i)?.let { externalTools += toolFromJson(it) }
-    }
-    val merged = LinkedHashMap<String, ToolInfo>()
-    list.forEach { merged[toolKey(it)] = it }
-    externalTools.forEach { merged[toolKey(it)] = it }
-    return merged.values.toList()
-}
-
-private fun toolFromJson(o: JSONObject): ToolInfo = ToolInfo(
-    id = o.optString("id").ifBlank { o.optString("packageName") },
-    name = o.optString("name").ifBlank { o.optString("packageName") },
-    apkFile = o.optString("apkFile"),
-    packageName = o.optString("packageName"),
-    launchActivity = o.optString("launchActivity"),
-    version = o.optString("version"),
-    description = o.optString("description").ifBlank { o.optString("summary") },
-    intentAction = o.optString("intentAction"),
-    intentCategory = o.optString("intentCategory"),
-    intentData = o.optString("intentData"),
-    intentExtra = o.optString("intentExtra"),
-    intentFlags = o.optString("intentFlags")
-)
-
-private fun toolKey(tool: ToolInfo): String =
-    if (tool.packageName.isNotBlank()) "pkg:${tool.packageName}" else "id:${tool.id}"
 
 /** 解压后 APK 落地的缓存文件（不解压时不创建）。 */
 private fun extractedFile(context: Context, tool: ToolInfo): File =

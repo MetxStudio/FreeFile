@@ -1,46 +1,78 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package com.freefile.ui.editor
 
+import android.net.Uri
+import android.view.KeyEvent
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,506 +80,1258 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.freefile.R
-import com.freefile.vfs.ArchiveEngine
-import com.freefile.vfs.EngineSelector
+import com.freefile.tools.ai.ui.MarkdownText
+import io.github.rosemoe.sora.widget.EditorSearcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.min
-
-/** 简易编码探测：优先 BOM，否则按 UTF-8 尝试。 */
-private fun detectEncoding(raw: ByteArray): String {
-    return when {
-        raw.size >= 3 && raw[0] == 0xEF.toByte() && raw[1] == 0xBB.toByte() && raw[2] == 0xBF.toByte() -> "UTF-8 (BOM)"
-        raw.size >= 2 && raw[0] == 0xFF.toByte() && raw[1] == 0xFE.toByte() -> "UTF-16 LE"
-        raw.size >= 2 && raw[0] == 0xFE.toByte() && raw[1] == 0xFF.toByte() -> "UTF-16 BE"
-        else -> "UTF-8"
-    }
-}
-
-/** 按 BOM 剥离后用指定编码解码文本。 */
-private fun decodeText(raw: ByteArray): Pair<String, String> {
-    val enc = detectEncoding(raw)
-    val bomStripped = when {
-        enc == "UTF-8 (BOM)" -> raw.copyOfRange(3, raw.size)
-        enc == "UTF-16 LE" -> raw.copyOfRange(2, raw.size)
-        enc == "UTF-16 BE" -> raw.copyOfRange(2, raw.size)
-        else -> raw
-    }
-    val charset = when (enc) {
-        "UTF-16 LE" -> charset("UTF-16LE")
-        "UTF-16 BE" -> charset("UTF-16BE")
-        else -> Charsets.UTF_8
-    }
-    val text = runCatching { String(bomStripped, charset) }
-        .getOrElse { String(raw, Charsets.UTF_8) }
-    return text to enc
-}
+import java.nio.charset.Charset
 
 /**
- * 内置文本编辑器（按 报告.txt 增强）。
+ * 文本编辑器界面。
  *
- * 已实现：
- *  - UTF-8 编码自动检测（含 BOM 识别）
- *  - 行号显示（左侧固定栏，可开关）
- *  - 自动换行（可开关）
- *  - 字号可调（默认 14sp，范围 10-28）
- *  - 搜索/替换（支持正则、大小写、全词匹配）
- *  - 跳转到指定行
- *  - 未保存修改标记
- *  - 大文件流畅模式（>1MB 禁用部分功能）
+ * @param initialRequest 首次进入时由 Intent 解析出的打开请求（进程重建时传 null 以走会话恢复）
+ * @param openRequests 运行期间（onNewIntent）追加的打开请求
+ * @param onRequestSaveAs 请求系统“另存为”文档选择器，回调 Uri（取消为 null）
+ * @param onRequestOpenFile 请求系统文档选择器打开文件
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TextEditorScreen(filePath: String, onBack: () -> Unit) {
+fun TextEditorScreen(
+    initialRequest: EditorOpenRequest?,
+    openRequests: Flow<EditorOpenRequest>?,
+    onBack: () -> Unit,
+    onRequestSaveAs: ((String, (Uri?) -> Unit) -> Unit)? = null,
+    onRequestOpenFile: (() -> Unit)? = null
+) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val uiScope = rememberCoroutineScope()
+    val host = remember { FrameLayout(context) }
+    val session = remember(host) {
+        EditorSession(context, host) { message ->
+            uiScope.launch { snackbar.showSnackbar(message) }
+        }
+    }
 
-    var fieldValue by remember { mutableStateOf(TextFieldValue("")) }
-    var original by remember { mutableStateOf("") }
-    var loading by remember { mutableStateOf(true) }
-    var readOnly by remember { mutableStateOf(false) }
-    var title by remember { mutableStateOf(filePath.substringAfterLast('/')) }
-    var encoding by remember { mutableStateOf("UTF-8") }
-    var fileTooLarge by remember { mutableStateOf(false) }
+    SideEffect {
+        session.onRequestSaveAs = onRequestSaveAs
+        session.onRequestOpenFile = onRequestOpenFile
+    }
 
-    // 编辑器设置
-    var showLineNumbers by remember { mutableStateOf(true) }
-    var wordWrap by remember { mutableStateOf(true) }
-    var fontSize by remember { mutableStateOf(14) }
-    var showSettings by remember { mutableStateOf(false) }
-    var moreMenuExpanded by remember { mutableStateOf(false) }
-    var showGoToLineDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (initialRequest != null && !initialRequest.isEmpty) {
+            session.handleRequest(initialRequest)
+        } else {
+            session.restoreSessionIfEmpty()
+        }
+        openRequests?.collect { session.handleRequest(it) }
+    }
 
-    // 搜索/替换
-    var showSearchBar by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        onDispose { session.dispose() }
+    }
+
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    LaunchedEffect(dark) { session.setDarkTheme(dark) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) session.persistNow()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val tabs = session.tabs
+    val activeTab = session.activeTab
+    val settings = session.settings
+    val untitledName = stringResource(R.string.text_editor_untitled)
+
+    var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var replaceQuery by remember { mutableStateOf("") }
     var searchRegex by remember { mutableStateOf(false) }
-    var searchCaseSensitive by remember { mutableStateOf(false) }
+    var searchCase by remember { mutableStateOf(false) }
     var searchWholeWord by remember { mutableStateOf(false) }
     var matchCount by remember { mutableStateOf(0) }
-    var currentMatchIndex by remember { mutableStateOf(-1) }
+    var matchIndex by remember { mutableStateOf(-1) }
 
-    val content = fieldValue.text
-    val modified = content != original
-    val lineCount = if (content.isEmpty()) 1 else content.count { it == '\n' } + 1
+    var showGoToLine by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showStats by remember { mutableStateOf(false) }
+    var showClipboard by remember { mutableStateOf(false) }
+    var showExit by remember { mutableStateOf(false) }
+    var showCloseAll by remember { mutableStateOf(false) }
+    var showReloadConfirm by remember { mutableStateOf(false) }
+    var tabToClose by remember { mutableStateOf<EditorTab?>(null) }
+    var showEolDialog by remember { mutableStateOf(false) }
+    var showEncodingDialog by remember { mutableStateOf(false) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
+    var showPreview by remember { mutableStateOf(false) }
+    var moreExpanded by remember { mutableStateOf(false) }
 
-    // 加载文件
-    LaunchedEffect(filePath) {
-        loading = true
-        try {
-            val result = withContext(Dispatchers.IO) {
-                val engine = EngineSelector.select(filePath)
-                val ro = ArchiveEngine.isArchivePath(filePath) ||
-                    !filePath.startsWith("/") ||
-                    filePath.startsWith("remote://")
-                val raw = engine.openInputStream(filePath).use { it.readBytes() }
-                val large = raw.size > 1 * 1024 * 1024
-                val limited = if (large) raw.copyOf(min(raw.size, 1 * 1024 * 1024)) else raw
-                val (text, enc) = decodeText(limited)
-                Triple(text, ro, enc to large)
+    LaunchedEffect(activeTab?.id) {
+        if (activeTab?.isMarkdown != true) showPreview = false
+        showEolDialog = false
+        showEncodingDialog = false
+        showLanguageDialog = false
+    }
+
+    fun attemptExit() {
+        if (tabs.any { it.modified }) showExit = true else onBack()
+    }
+
+    fun saveAllAndExit() {
+        val dirty = tabs.filter { it.modified }
+        if (dirty.isEmpty()) {
+            onBack()
+            return
+        }
+        var remaining = dirty.size
+        var failed = false
+        dirty.forEach { tab ->
+            session.save(tab) { ok ->
+                if (!ok) failed = true
+                remaining--
+                if (remaining == 0 && !failed) onBack()
             }
-            fieldValue = TextFieldValue(result.first)
-            original = result.first
-            readOnly = result.second
-            encoding = result.third.first
-            fileTooLarge = result.third.second
-            if (readOnly) scope.launch { snackbar.showSnackbar(context.getString(R.string.text_editor_read_only)) }
-            if (fileTooLarge) scope.launch { snackbar.showSnackbar(context.getString(R.string.text_editor_too_large)) }
-        } catch (e: Exception) {
-            fieldValue = TextFieldValue("")
-            scope.launch {
-                snackbar.showSnackbar(context.getString(R.string.text_editor_save_failed, e.message ?: ""))
+        }
+    }
+
+    fun saveAndClose(tab: EditorTab) {
+        session.save(tab) { ok ->
+            if (ok) {
+                tabToClose = null
+                session.closeTab(tab)
             }
-        } finally {
-            loading = false
         }
     }
 
-    // 搜索匹配列表（每次搜索内容变化时重算）
-    val matches: List<IntRange> = remember(content, searchQuery, searchRegex, searchCaseSensitive, searchWholeWord) {
-        if (searchQuery.isEmpty()) emptyList()
-        else computeMatches(content, searchQuery, searchRegex, searchCaseSensitive, searchWholeWord)
+    fun requestClose(tab: EditorTab) {
+        if (tab.modified && !tab.readOnly) tabToClose = tab else session.closeTab(tab)
     }
 
-    LaunchedEffect(matches) {
-        matchCount = matches.size
-        if (matches.isNotEmpty() && (currentMatchIndex < 0 || currentMatchIndex >= matches.size)) {
-            currentMatchIndex = 0
-        } else if (matches.isEmpty()) {
-            currentMatchIndex = -1
+    BackHandler { attemptExit() }
+
+    // 搜索：交给 sora-editor 内置搜索器，获得全文匹配高亮与计数
+    LaunchedEffect(
+        showSearch, searchQuery, searchRegex, searchCase, searchWholeWord,
+        activeTab?.id, activeTab?.contentVersion
+    ) {
+        val editor = activeTab?.editor
+        if (editor == null || !showSearch || searchQuery.isEmpty()) {
+            runCatching { editor?.searcher?.stopSearch() }
+            matchCount = 0
+            matchIndex = -1
+            return@LaunchedEffect
+        }
+        delay(160)
+        val type = when {
+            searchRegex -> EditorSearcher.SearchOptions.TYPE_REGULAR_EXPRESSION
+            searchWholeWord -> EditorSearcher.SearchOptions.TYPE_WHOLE_WORD
+            else -> EditorSearcher.SearchOptions.TYPE_NORMAL
+        }
+        runCatching {
+            editor.searcher.search(
+                searchQuery,
+                EditorSearcher.SearchOptions(type, !searchCase)
+            )
+        }
+        while (isActive) {
+            matchCount = runCatching { editor.searcher.matchedPositionCount }.getOrDefault(0)
+            matchIndex = runCatching { editor.searcher.currentMatchedPositionIndex }.getOrDefault(-1)
+            delay(250)
         }
     }
 
-    fun selectMatch(index: Int) {
-        if (matches.isEmpty()) return
-        val i = ((index % matches.size) + matches.size) % matches.size
-        currentMatchIndex = i
-        val r = matches[i]
-        fieldValue = fieldValue.copy(selection = TextRange(r.first, r.last + 1))
+    DisposableEffect(activeTab?.id) {
+        val editor = activeTab?.editor
+        onDispose { runCatching { editor?.searcher?.stopSearch() } }
     }
 
-    fun findNext() = selectMatch(currentMatchIndex + 1)
-    fun findPrev() = selectMatch(currentMatchIndex - 1)
-
-    fun replaceCurrent() {
-        if (matches.isEmpty() || currentMatchIndex < 0) return
-        val r = matches[currentMatchIndex]
-        val newText = content.substring(0, r.first) + replaceQuery + content.substring(r.last + 1)
-        fieldValue = TextFieldValue(newText, selection = TextRange(r.first + replaceQuery.length))
-    }
-
-    fun replaceAll() {
-        if (matches.isEmpty() || searchQuery.isEmpty()) return
-        val sb = StringBuilder()
-        var last = 0
-        for (r in matches) {
-            sb.append(content, last, r.first)
-            sb.append(replaceQuery)
-            last = r.last + 1
+    // 硬件键盘快捷键
+    val shortcutHandler: (Int, KeyEvent) -> Boolean = { keyCode, event ->
+        val ctrl = event.isCtrlPressed || event.isMetaPressed
+        when {
+            ctrl && keyCode == KeyEvent.KEYCODE_S -> {
+                session.saveActive(); true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_Z -> {
+                if (event.isShiftPressed) session.activeEditor?.redo() else session.activeEditor?.undo()
+                true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_Y -> {
+                session.activeEditor?.redo(); true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_F -> {
+                showSearch = true; true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_H -> {
+                showSearch = true; true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_A -> {
+                session.activeEditor?.selectAll(); true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_G -> {
+                showGoToLine = true; true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_W -> {
+                activeTab?.let { requestClose(it) }; true
+            }
+            ctrl && (keyCode == KeyEvent.KEYCODE_PLUS || keyCode == KeyEvent.KEYCODE_EQUALS) -> {
+                session.updateSettings(session.settings.copy(fontSize = (session.settings.fontSize + 1).coerceAtMost(32)))
+                true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_MINUS -> {
+                session.updateSettings(session.settings.copy(fontSize = (session.settings.fontSize - 1).coerceAtLeast(10)))
+                true
+            }
+            keyCode == KeyEvent.KEYCODE_F3 -> {
+                if (event.isShiftPressed) session.activeEditor?.searcher?.gotoPrevious()
+                else session.activeEditor?.searcher?.gotoNext()
+                true
+            }
+            else -> false
         }
-        sb.append(content, last, content.length)
-        fieldValue = TextFieldValue(sb.toString())
     }
-
-    fun goToLine(target: Int) {
-        if (target <= 0) return
-        var line = 1
-        var idx = 0
-        while (line < target && idx < content.length) {
-            if (content[idx] == '\n') line++
-            idx++
-        }
-        if (line == target) {
-            fieldValue = fieldValue.copy(selection = TextRange(idx))
-        }
-    }
+    SideEffect { session.onShortcut = shortcutHandler }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(title, maxLines = 1)
-                        if (modified) {
-                            Text(
-                                " *",
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(start = 2.dp)
-                            )
+            Column {
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = { attemptExit() }) {
+                            Icon(Icons.Rounded.ArrowBack, contentDescription = stringResource(R.string.text_editor_back))
                         }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = stringResource(R.string.close))
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showSearchBar = !showSearchBar }) {
-                        Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.text_editor_search))
-                    }
-                    IconButton(
-                        onClick = {
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        val engine = EngineSelector.select(filePath)
-                                        engine.openOutputStream(filePath).use { out ->
-                                            out.write(content.toByteArray(Charsets.UTF_8))
-                                        }
-                                    }
-                                    original = content
-                                    snackbar.showSnackbar(context.getString(R.string.text_editor_saved))
-                                } catch (e: Exception) {
-                                    snackbar.showSnackbar(context.getString(R.string.text_editor_save_failed, e.message ?: ""))
+                    },
+                    title = {
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = activeTab?.title ?: stringResource(R.string.text_editor_title),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 200.dp)
+                                )
+                                if (activeTab?.modified == true) {
+                                    Box(
+                                        Modifier
+                                            .padding(start = 4.dp)
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.error)
+                                    )
                                 }
                             }
-                        },
-                        enabled = !loading && !readOnly && modified
-                    ) {
-                        Icon(Icons.Rounded.Save, contentDescription = stringResource(R.string.text_editor_save))
-                    }
-                    Box {
-                        IconButton(onClick = { moreMenuExpanded = true }) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.more))
+                            if (activeTab != null) {
+                                Text(
+                                    text = buildString {
+                                        append(activeTab.encoding.displayName)
+                                        append(" · ")
+                                        append(activeTab.eol.label)
+                                        if (activeTab.readOnly) append(" · ").append(stringResource(R.string.text_editor_read_only_short))
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            }
                         }
-                        DropdownMenu(expanded = moreMenuExpanded, onDismissRequest = { moreMenuExpanded = false }) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.text_editor_go_to_line)) },
-                                onClick = {
-                                    moreMenuExpanded = false
-                                    showGoToLineDialog = true
+                    },
+                    actions = {
+                        IconButton(onClick = { showSearch = !showSearch }) {
+                            Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.text_editor_search))
+                        }
+                        IconButton(
+                            onClick = { session.saveActive() },
+                            enabled = activeTab != null && !activeTab.readOnly
+                        ) {
+                            Icon(Icons.Rounded.Save, contentDescription = stringResource(R.string.text_editor_save))
+                        }
+                        IconButton(onClick = { moreExpanded = true }) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.text_editor_more))
+                        }
+                        DropdownMenu(expanded = moreExpanded, onDismissRequest = { moreExpanded = false }) {
+                            MenuItem(stringResource(R.string.text_editor_save)) {
+                                moreExpanded = false; session.saveActive()
+                            }
+                            MenuItem(stringResource(R.string.text_editor_save_as)) {
+                                moreExpanded = false; activeTab?.let { session.saveAs(it) }
+                            }
+                            if (activeTab?.isMarkdown == true) {
+                                MenuItem(stringResource(R.string.text_editor_preview_markdown)) {
+                                    moreExpanded = false; showPreview = !showPreview
                                 }
+                            }
+                            HorizontalDivider()
+                            MenuItem(stringResource(R.string.text_editor_undo), enabled = session.activeEditor?.canUndo() == true) {
+                                moreExpanded = false; session.activeEditor?.undo()
+                            }
+                            MenuItem(stringResource(R.string.text_editor_redo), enabled = session.activeEditor?.canRedo() == true) {
+                                moreExpanded = false; session.activeEditor?.redo()
+                            }
+                            MenuItem(stringResource(R.string.text_editor_find)) {
+                                moreExpanded = false; showSearch = true
+                            }
+                            MenuItem(stringResource(R.string.text_editor_go_to_line)) {
+                                moreExpanded = false; showGoToLine = true
+                            }
+                            HorizontalDivider()
+                            MenuItem(stringResource(R.string.text_editor_eol, activeTab?.eol?.label ?: "LF")) {
+                                moreExpanded = false; showEolDialog = true
+                            }
+                            MenuItem(stringResource(R.string.text_editor_encoding, activeTab?.encoding?.displayName ?: "UTF-8")) {
+                                moreExpanded = false; showEncodingDialog = true
+                            }
+                            MenuItem(stringResource(R.string.text_editor_language, activeTab?.currentScope ?: stringResource(R.string.text_editor_language_auto))) {
+                                moreExpanded = false; showLanguageDialog = true
+                            }
+                            HorizontalDivider()
+                            MenuItem(stringResource(R.string.text_editor_clipboard)) {
+                                moreExpanded = false; showClipboard = true
+                            }
+                            MenuItem(stringResource(R.string.text_editor_statistics)) {
+                                moreExpanded = false; showStats = true
+                            }
+                            MenuItem(stringResource(R.string.text_editor_settings)) {
+                                moreExpanded = false; showSettings = true
+                            }
+                            HorizontalDivider()
+                            MenuItem(stringResource(R.string.text_editor_reload)) {
+                                moreExpanded = false; showReloadConfirm = true
+                            }
+                            MenuItem(stringResource(R.string.text_editor_new_document)) {
+                                moreExpanded = false
+                                session.openUntitled("", untitledName)
+                            }
+                            MenuItem(stringResource(R.string.text_editor_close_tab), enabled = activeTab != null) {
+                                moreExpanded = false; activeTab?.let { requestClose(it) }
+                            }
+                            MenuItem(stringResource(R.string.text_editor_close_all), enabled = tabs.isNotEmpty()) {
+                                moreExpanded = false; showCloseAll = true
+                            }
+                        }
+                    }
+                )
+                if (tabs.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surface),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        items(tabs, key = { it.id }) { tab ->
+                            EditorTabChip(
+                                tab = tab,
+                                active = tab.id == session.activeId,
+                                onSelect = { session.activate(tab) },
+                                onClose = { requestClose(tab) }
                             )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.text_editor_settings)) },
-                                onClick = {
-                                    moreMenuExpanded = false
-                                    showSettings = true
-                                }
-                            )
+                        }
+                        item {
+                            IconButton(
+                                onClick = { session.openFilePicker() },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Add,
+                                    contentDescription = stringResource(R.string.text_editor_open_document),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
-            )
-        }
+            }
+        },
+        snackbarHost = { SnackbarHost(snackbar) }
     ) { padding ->
         Column(
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize()
+                .imePadding()
         ) {
-            // 状态栏：编码 / 行数 / 大小
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    stringResource(R.string.text_editor_encoding, encoding),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    stringResource(R.string.text_editor_line_count, lineCount),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (fileTooLarge) {
-                    Text(
-                        stringResource(R.string.text_editor_smooth_mode),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
-                }
-            }
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                AndroidView(factory = { host }, modifier = Modifier.fillMaxSize())
 
-            // 搜索/替换栏
-            if (showSearchBar) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it; currentMatchIndex = -1 },
-                            modifier = Modifier.weight(1f),
-                            placeholder = { Text(stringResource(R.string.text_editor_search_placeholder)) },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodySmall
-                        )
-                        Text(stringResource(R.string.text_editor_match_count, matchCount),
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 8.dp))
+                if (showPreview && activeTab?.isMarkdown == true) {
+                    val version = activeTab.contentVersion
+                    val previewText = remember(activeTab.id, version, showPreview) {
+                        activeTab.editor?.text?.toString() ?: ""
                     }
-                    Spacer(Modifier.padding(2.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(onClick = { findPrev() }, enabled = matches.isNotEmpty()) {
-                            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = stringResource(R.string.text_editor_find_prev))
-                        }
-                        IconButton(onClick = { findNext() }, enabled = matches.isNotEmpty()) {
-                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = stringResource(R.string.text_editor_find_next))
-                        }
-                        AssistChip(
-                            onClick = { searchRegex = !searchRegex },
-                            label = { Text(stringResource(R.string.text_editor_regex)) },
-                            modifier = Modifier.heightIn(min = 24.dp)
-                        )
-                        AssistChip(
-                            onClick = { searchCaseSensitive = !searchCaseSensitive },
-                            label = { Text(stringResource(R.string.text_editor_case_sensitive)) },
-                            modifier = Modifier.heightIn(min = 24.dp)
-                        )
-                        AssistChip(
-                            onClick = { searchWholeWord = !searchWholeWord },
-                            label = { Text(stringResource(R.string.text_editor_whole_word)) },
-                            modifier = Modifier.heightIn(min = 24.dp)
-                        )
-                    }
-                    // 替换行
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = replaceQuery,
-                            onValueChange = { replaceQuery = it },
-                            modifier = Modifier.weight(1f),
-                            placeholder = { Text(stringResource(R.string.text_editor_replace_placeholder)) },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodySmall
-                        )
-                        TextButton(onClick = { replaceCurrent() }, enabled = matches.isNotEmpty()) {
-                            Text(stringResource(R.string.text_editor_replace))
-                        }
-                        TextButton(onClick = { replaceAll() }, enabled = matches.isNotEmpty()) {
-                            Text(stringResource(R.string.text_editor_replace_all))
-                        }
-                    }
-                }
-            }
-
-            // 编辑区：行号 + 文本
-            if (loading) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 8.dp)
-                ) {
-                    if (showLineNumbers) {
-                        val lineNumbersText = (1..lineCount).joinToString("\n")
-                        Text(
-                            text = lineNumbersText,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = fontSize.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                            textAlign = TextAlign.End,
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .width(40.dp)
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.surface
+                    ) {
+                        Column(
+                            Modifier
+                                .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(top = 8.dp, end = 4.dp)
-                        )
+                                .padding(16.dp)
+                        ) {
+                            MarkdownText(
+                                markdown = previewText,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
-                    OutlinedTextField(
-                        value = fieldValue,
-                        onValueChange = { fieldValue = it },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                        textStyle = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = fontSize.sp
-                        ),
-                        readOnly = readOnly,
-                        singleLine = false,
-                        maxLines = if (wordWrap) Int.MAX_VALUE else 1,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text)
+                }
+
+                if (session.loading) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
+                }
+
+                if (tabs.isEmpty() && !session.loading) {
+                    EmptyEditorState(
+                        onNew = {
+                            session.openUntitled("", context.getString(R.string.text_editor_untitled))
+                        },
+                        onOpen = { session.openFilePicker() }
                     )
                 }
+            }
+
+            if (showSearch && activeTab != null) {
+                SearchPanel(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    replacement = replaceQuery,
+                    onReplacementChange = { replaceQuery = it },
+                    regex = searchRegex,
+                    onRegexChange = { searchRegex = it },
+                    caseSensitive = searchCase,
+                    onCaseChange = { searchCase = it },
+                    wholeWord = searchWholeWord,
+                    onWholeWordChange = { searchWholeWord = it },
+                    matchCount = matchCount,
+                    matchIndex = matchIndex,
+                    onNext = { runCatching { session.activeEditor?.searcher?.gotoNext() } },
+                    onPrevious = { runCatching { session.activeEditor?.searcher?.gotoPrevious() } },
+                    onReplace = {
+                        runCatching {
+                            val searcher = session.activeEditor?.searcher
+                            if (searcher != null) {
+                                if (!searcher.isMatchedPositionSelected) searcher.gotoNext()
+                                searcher.replaceThis(replaceQuery)
+                            }
+                        }
+                    },
+                    onReplaceAll = {
+                        runCatching {
+                            session.activeEditor?.searcher?.replaceAll(replaceQuery) {}
+                        }
+                    },
+                    onClose = {
+                        showSearch = false
+                        runCatching { session.activeEditor?.searcher?.stopSearch() }
+                    }
+                )
+            }
+
+            if (activeTab != null) {
+                EditorStatusBar(
+                    tab = activeTab,
+                    onEncodingClick = { showEncodingDialog = true },
+                    onEolClick = { showEolDialog = true }
+                )
             }
         }
     }
 
-    // 跳行对话框
-    if (showGoToLineDialog) {
-        var lineInput by remember { mutableStateOf("") }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showGoToLineDialog = false },
-            title = { Text(stringResource(R.string.text_editor_go_to_line)) },
-            text = {
-                OutlinedTextField(
-                    value = lineInput,
-                    onValueChange = { lineInput = it.filter { ch -> ch.isDigit() } },
-                    label = { Text(stringResource(R.string.text_editor_line_number)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                )
-            },
+    // ==================== 对话框 ====================
+
+    if (showGoToLine) {
+        GoToLineDialog(
+            maxLine = session.activeEditor?.text?.lineCount ?: 1,
+            onDismiss = { showGoToLine = false },
+            onJump = { line ->
+                val target = (line - 1).coerceIn(0, ((session.activeEditor?.text?.lineCount ?: 1) - 1).coerceAtLeast(0))
+                session.activeEditor?.jumpToLine(target)
+                showGoToLine = false
+            }
+        )
+    }
+
+    if (showExit) {
+        val dirty = tabs.count { it.modified }
+        AlertDialog(
+            onDismissRequest = { showExit = false },
+            title = { Text(stringResource(R.string.text_editor_unsaved_title)) },
+            text = { Text(stringResource(R.string.text_editor_unsaved_message, dirty)) },
             confirmButton = {
-                TextButton(onClick = {
-                    lineInput.toIntOrNull()?.let { goToLine(it) }
-                    showGoToLineDialog = false
-                }) { Text(stringResource(R.string.ok)) }
+                TextButton(onClick = { showExit = false; saveAllAndExit() }) {
+                    Text(stringResource(R.string.text_editor_save_all_exit))
+                }
             },
             dismissButton = {
-                TextButton(onClick = { showGoToLineDialog = false }) { Text(stringResource(R.string.cancel)) }
+                Row {
+                    TextButton(onClick = { showExit = false; onBack() }) {
+                        Text(stringResource(R.string.text_editor_discard_exit))
+                    }
+                    TextButton(onClick = { showExit = false }) {
+                        Text(stringResource(android.R.string.cancel))
+                    }
+                }
             }
         )
     }
 
-    // 设置对话框
+    tabToClose?.let { tab ->
+        AlertDialog(
+            onDismissRequest = { tabToClose = null },
+            title = { Text(stringResource(R.string.text_editor_unsaved_title)) },
+            text = { Text(stringResource(R.string.text_editor_close_confirm, tab.title)) },
+            confirmButton = {
+                TextButton(onClick = { saveAndClose(tab) }) {
+                    Text(stringResource(R.string.text_editor_save_and_close))
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { tabToClose = null; session.closeTab(tab) }) {
+                        Text(stringResource(R.string.text_editor_discard))
+                    }
+                    TextButton(onClick = { tabToClose = null }) {
+                        Text(stringResource(android.R.string.cancel))
+                    }
+                }
+            }
+        )
+    }
+
+    if (showCloseAll) {
+        AlertDialog(
+            onDismissRequest = { showCloseAll = false },
+            title = { Text(stringResource(R.string.text_editor_close_all)) },
+            text = { Text(stringResource(R.string.text_editor_close_all_confirm)) },
+            confirmButton = {
+                TextButton(onClick = { showCloseAll = false; session.closeAll() }) {
+                    Text(stringResource(R.string.text_editor_discard))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCloseAll = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            }
+        )
+    }
+
+    if (showReloadConfirm) {
+        AlertDialog(
+            onDismissRequest = { showReloadConfirm = false },
+            title = { Text(stringResource(R.string.text_editor_reload)) },
+            text = { Text(stringResource(R.string.text_editor_reload_confirm)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showReloadConfirm = false
+                    activeTab?.let { session.reload(it) }
+                }) { Text(stringResource(android.R.string.ok)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReloadConfirm = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            }
+        )
+    }
+
     if (showSettings) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showSettings = false },
-            title = { Text(stringResource(R.string.text_editor_settings)) },
-            text = {
+        EditorSettingsDialog(
+            initial = settings,
+            onDismiss = { showSettings = false },
+            onApply = {
+                session.updateSettings(it)
+                showSettings = false
+            }
+        )
+    }
+
+    if (showStats) {
+        StatisticsDialog(
+            tab = activeTab,
+            onDismiss = { showStats = false }
+        )
+    }
+
+    if (showClipboard) {
+        ClipboardSheet(
+            onInsert = {
+                session.insertText(it)
+                showClipboard = false
+            },
+            onDismiss = { showClipboard = false }
+        )
+    }
+
+    if (showEolDialog) {
+        ChoiceDialog(
+            title = stringResource(R.string.text_editor_choose_eol),
+            options = Eol.values().map { it.name to it.label },
+            selected = activeTab?.eol?.name,
+            onSelect = { value ->
+                activeTab?.let { session.convertEol(it, Eol.fromName(value)) }
+                showEolDialog = false
+            },
+            onDismiss = { showEolDialog = false }
+        )
+    }
+
+    if (showEncodingDialog) {
+        val options = remember { encodingOptions() }
+        ChoiceDialog(
+            title = stringResource(R.string.text_editor_choose_encoding),
+            options = options.map { it.displayName to it.displayName },
+            selected = activeTab?.encoding?.displayName,
+            onSelect = { value ->
+                val encoding = options.firstOrNull { it.displayName == value }
+                if (encoding != null) activeTab?.let { session.setEncoding(it, encoding) }
+                showEncodingDialog = false
+            },
+            onDismiss = { showEncodingDialog = false }
+        )
+    }
+
+    if (showLanguageDialog) {
+        val options = listOf(
+            "" to stringResource(R.string.text_editor_language_plain),
+            "source.java" to "Java",
+            "text.xml" to "XML",
+            "source.json" to "JSON",
+            "source.smali" to "Smali",
+            "text.html.markdown" to "Markdown"
+        )
+        ChoiceDialog(
+            title = stringResource(R.string.text_editor_choose_language),
+            options = options,
+            selected = activeTab?.currentScope ?: "",
+            onSelect = { value ->
+                activeTab?.let { session.setLanguage(it, value.ifEmpty { null }) }
+                showLanguageDialog = false
+            },
+            onDismiss = { showLanguageDialog = false }
+        )
+    }
+}
+
+// ==================== 子组件 ====================
+
+@Composable
+private fun MenuItem(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(text) },
+        enabled = enabled,
+        onClick = onClick
+    )
+}
+
+@Composable
+private fun EditorTabChip(
+    tab: EditorTab,
+    active: Boolean,
+    onSelect: () -> Unit,
+    onClose: () -> Unit
+) {
+    Surface(
+        color = if (active) MaterialTheme.colorScheme.secondaryContainer
+        else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = if (active) MaterialTheme.colorScheme.onSecondaryContainer
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 2.dp, bottomEnd = 2.dp),
+        modifier = Modifier.height(36.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .clickable(onClick = onSelect)
+                .padding(start = 10.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = tab.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.widthIn(max = 140.dp)
+            )
+            if (tab.modified) {
+                Box(
+                    Modifier
+                        .padding(start = 4.dp)
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.error)
+                )
+            }
+            IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.text_editor_close_tab),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyEditorState(onNew: () -> Unit, onOpen: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            Icons.Rounded.Description,
+            contentDescription = null,
+            modifier = Modifier.size(56.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = stringResource(R.string.text_editor_empty_title),
+            style = MaterialTheme.typography.titleMedium
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.text_editor_empty_desc),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(20.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = onOpen) {
+                Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.text_editor_open_document))
+            }
+            OutlinedButton(onClick = onNew) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.text_editor_new_document))
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorStatusBar(
+    tab: EditorTab,
+    onEncodingClick: () -> Unit,
+    onEolClick: () -> Unit
+) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 2.dp) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = buildString {
+                    append(stringResource(R.string.text_editor_status_position, tab.cursorLine + 1, tab.cursorColumn + 1))
+                    if (tab.selectionChars > 0) {
+                        append("  ")
+                        append(stringResource(R.string.text_editor_status_selected, tab.selectionChars))
+                    }
+                },
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = tab.encoding.displayName,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier
+                        .clickable(onClick = onEncodingClick)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+                Text("·", style = MaterialTheme.typography.labelSmall)
+                Text(
+                    text = tab.eol.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier
+                        .clickable(onClick = onEolClick)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+                Text(
+                    text = stringResource(R.string.text_editor_status_lines, tab.lineCount),
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+                if (tab.readOnly) {
+                    Text(
+                        text = stringResource(R.string.text_editor_read_only_short),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(start = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchPanel(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    replacement: String,
+    onReplacementChange: (String) -> Unit,
+    regex: Boolean,
+    onRegexChange: (Boolean) -> Unit,
+    caseSensitive: Boolean,
+    onCaseChange: (Boolean) -> Unit,
+    wholeWord: Boolean,
+    onWholeWordChange: (Boolean) -> Unit,
+    matchCount: Int,
+    matchIndex: Int,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onReplace: () -> Unit,
+    onReplaceAll: () -> Unit,
+    onClose: () -> Unit
+) {
+    Surface(tonalElevation = 4.dp) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.text_editor_find_hint)) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onNext() })
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = if (matchCount > 0) "${(matchIndex + 1).coerceAtLeast(1)}/$matchCount" else "0/0",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.widthIn(min = 42.dp)
+                )
+                IconButton(onClick = onPrevious, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = stringResource(R.string.text_editor_previous_match),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = stringResource(R.string.text_editor_next_match),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.text_editor_close_search),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = caseSensitive,
+                    onClick = { onCaseChange(!caseSensitive) },
+                    label = { Text(stringResource(R.string.text_editor_case_sensitive)) }
+                )
+                FilterChip(
+                    selected = wholeWord,
+                    onClick = { onWholeWordChange(!wholeWord) },
+                    label = { Text(stringResource(R.string.text_editor_whole_word)) }
+                )
+                FilterChip(
+                    selected = regex,
+                    onClick = { onRegexChange(!regex) },
+                    label = { Text(stringResource(R.string.text_editor_regex)) }
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = replacement,
+                    onValueChange = onReplacementChange,
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.text_editor_replace_hint)) }
+                )
+                Spacer(Modifier.width(4.dp))
+                TextButton(onClick = onReplace) {
+                    Text(stringResource(R.string.text_editor_replace_one))
+                }
+                TextButton(onClick = onReplaceAll) {
+                    Text(stringResource(R.string.text_editor_replace_all))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GoToLineDialog(maxLine: Int, onDismiss: () -> Unit, onJump: (Int) -> Unit) {
+    var value by remember { mutableStateOf("") }
+    fun jump() {
+        val line = value.trim().toIntOrNull() ?: return
+        onJump(line.coerceIn(1, maxLine.coerceAtLeast(1)))
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.text_editor_go_to_line)) },
+        text = {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { input -> value = input.filter { it.isDigit() } },
+                singleLine = true,
+                label = { Text(stringResource(R.string.text_editor_line_hint, maxLine)) },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { jump() })
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { jump() }) {
+                Text(stringResource(R.string.text_editor_jump))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(android.R.string.cancel))
+            }
+        }
+    )
+}
+
+@Composable
+private fun ChoiceDialog(
+    title: String,
+    options: List<Pair<String, String>>,
+    selected: String?,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(
+                Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                options.forEach { (value, label) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(value) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = value == selected, onClick = { onSelect(value) })
+                        Text(label)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(android.R.string.cancel))
+            }
+        }
+    )
+}
+
+@Composable
+private fun SettingSwitch(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun EditorSettingsDialog(
+    initial: EditorSettings,
+    onDismiss: () -> Unit,
+    onApply: (EditorSettings) -> Unit
+) {
+    var draft by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.text_editor_settings)) },
+        text = {
+            Column(
+                Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                SettingSwitch(stringResource(R.string.text_editor_settings_line_numbers), draft.lineNumbers) {
+                    draft = draft.copy(lineNumbers = it)
+                }
+                SettingSwitch(stringResource(R.string.text_editor_settings_word_wrap), draft.wordWrap) {
+                    draft = draft.copy(wordWrap = it)
+                }
+                SettingSwitch(stringResource(R.string.text_editor_settings_highlight_line), draft.highlightCurrentLine) {
+                    draft = draft.copy(highlightCurrentLine = it)
+                }
+                SettingSwitch(stringResource(R.string.text_editor_settings_bracket), draft.highlightBracketPair) {
+                    draft = draft.copy(highlightBracketPair = it)
+                }
+                SettingSwitch(stringResource(R.string.text_editor_settings_whitespace), draft.showWhitespace) {
+                    draft = draft.copy(showWhitespace = it)
+                }
+                SettingSwitch(stringResource(R.string.text_editor_settings_line_break), draft.showLineBreak) {
+                    draft = draft.copy(showLineBreak = it)
+                }
+                SettingSwitch(stringResource(R.string.text_editor_settings_ligatures), draft.ligatures) {
+                    draft = draft.copy(ligatures = it)
+                }
+                SettingSwitch(stringResource(R.string.text_editor_settings_auto_save), draft.autoSave) {
+                    draft = draft.copy(autoSave = it)
+                }
+                SettingSwitch(stringResource(R.string.text_editor_settings_clipboard), draft.clipboardHistory) {
+                    draft = draft.copy(clipboardHistory = it)
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Text(stringResource(R.string.text_editor_settings_font_size, draft.fontSize))
+                Slider(
+                    value = draft.fontSize.toFloat(),
+                    onValueChange = { draft = draft.copy(fontSize = it.toInt().coerceIn(10, 32)) },
+                    valueRange = 10f..32f,
+                    steps = 21
+                )
+                Text(stringResource(R.string.text_editor_settings_tab_width, draft.tabWidth))
+                Slider(
+                    value = draft.tabWidth.toFloat(),
+                    onValueChange = { draft = draft.copy(tabWidth = it.toInt().coerceIn(1, 8)) },
+                    valueRange = 1f..8f,
+                    steps = 6
+                )
+                SettingSwitch(stringResource(R.string.text_editor_settings_use_tabs), draft.useTabs) {
+                    draft = draft.copy(useTabs = it)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onApply(draft) }) {
+                Text(stringResource(android.R.string.ok))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(android.R.string.cancel))
+            }
+        }
+    )
+}
+
+private data class TextStats(
+    val lines: Int,
+    val chars: Int,
+    val charsNoSpace: Int,
+    val words: Int,
+    val bytes: Int
+)
+
+private fun computeStats(text: String, encoding: TextEncoding): TextStats {
+    var charsNoSpace = 0
+    var words = 0
+    var inWord = false
+    for (ch in text) {
+        if (!ch.isWhitespace()) charsNoSpace++
+        val isWord = ch.isLetterOrDigit() || ch == '_'
+        if (isWord && !inWord) {
+            words++
+            inWord = true
+        } else if (!isWord) {
+            inWord = false
+        }
+    }
+    val bytes = runCatching { TextCodec.encode(text, encoding).size }
+        .getOrDefault(text.toByteArray().size)
+    val lines = if (text.isEmpty()) 1 else text.count { it == '\n' } + 1
+    return TextStats(lines, text.length, charsNoSpace, words, bytes)
+}
+
+@Composable
+private fun StatisticsDialog(tab: EditorTab?, onDismiss: () -> Unit) {
+    var stats by remember { mutableStateOf<TextStats?>(null) }
+    LaunchedEffect(tab?.id, tab?.contentVersion) {
+        stats = null
+        val text = tab?.editor?.text?.toString() ?: ""
+        val encoding = tab?.encoding ?: TextEncoding.UTF8
+        stats = withContext(Dispatchers.Default) { computeStats(text, encoding) }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.text_editor_statistics)) },
+        text = {
+            val s = stats
+            if (s == null) {
+                Text(stringResource(R.string.text_editor_stats_computing))
+            } else {
                 Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = showLineNumbers, onCheckedChange = { showLineNumbers = it })
-                        Text(stringResource(R.string.text_editor_show_line_numbers))
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = wordWrap, onCheckedChange = { wordWrap = it })
-                        Text(stringResource(R.string.text_editor_word_wrap))
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.FormatSize, contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.text_editor_font_size, fontSize),
-                            modifier = Modifier.width(60.dp))
-                        Slider(
-                            value = fontSize.toFloat(),
-                            onValueChange = { fontSize = it.toInt() },
-                            valueRange = 10f..28f,
-                            modifier = Modifier.weight(1f)
+                    StatRow(stringResource(R.string.text_editor_stats_lines), s.lines.toString())
+                    StatRow(stringResource(R.string.text_editor_stats_chars), s.chars.toString())
+                    StatRow(stringResource(R.string.text_editor_stats_chars_no_space), s.charsNoSpace.toString())
+                    StatRow(stringResource(R.string.text_editor_stats_words), s.words.toString())
+                    StatRow(stringResource(R.string.text_editor_stats_bytes), s.bytes.toString())
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(android.R.string.ok))
+            }
+        }
+    )
+}
+
+@Composable
+private fun StatRow(label: String, value: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun ClipboardSheet(onInsert: (String) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 520.dp)
+                .padding(horizontal = 16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.text_editor_clipboard),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { ClipboardHistory.clearUnpinned() }) {
+                    Text(stringResource(R.string.text_editor_clipboard_clear))
+                }
+            }
+            if (ClipboardHistory.entries.isEmpty()) {
+                Text(
+                    stringResource(R.string.text_editor_clipboard_empty),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 24.dp)
+                )
+            } else {
+                LazyColumn(Modifier.fillMaxWidth()) {
+                    items(ClipboardHistory.entries, key = { it.id }) { entry ->
+                        ListItem(
+                            headlineContent = {
+                                Text(
+                                    entry.text,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    if (entry.pinned) stringResource(R.string.text_editor_clipboard_pinned)
+                                    else stringResource(R.string.text_editor_clipboard_tap)
+                                )
+                            },
+                            leadingContent = {
+                                Icon(
+                                    Icons.Rounded.Description,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            trailingContent = {
+                                Row {
+                                    IconButton(onClick = { ClipboardHistory.togglePin(entry) }) {
+                                        Icon(
+                                            Icons.Rounded.PushPin,
+                                            contentDescription = stringResource(
+                                                if (entry.pinned) R.string.text_editor_clipboard_unpin
+                                                else R.string.text_editor_clipboard_pin
+                                            ),
+                                            modifier = Modifier.size(18.dp),
+                                            tint = if (entry.pinned) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = { ClipboardHistory.remove(entry) }) {
+                                        Icon(
+                                            Icons.Rounded.Delete,
+                                            contentDescription = stringResource(R.string.text_editor_clipboard_delete),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.clickable { onInsert(entry.text) }
                         )
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSettings = false }) { Text(stringResource(R.string.ok)) }
             }
-        )
+        }
     }
 }
 
-/** 计算所有匹配区间。 */
-private fun computeMatches(
-    text: String,
-    query: String,
-    useRegex: Boolean,
-    caseSensitive: Boolean,
-    wholeWord: Boolean
-): List<IntRange> {
-    if (query.isEmpty()) return emptyList()
-    val result = ArrayList<IntRange>()
-    try {
-        if (useRegex) {
-            val opts = if (caseSensitive) setOf<RegexOption>() else setOf(RegexOption.IGNORE_CASE)
-            val regex = Regex(query, opts)
-            regex.findAll(text).forEach { result.add(it.range) }
-        } else {
-            val needle = if (caseSensitive) query else query.lowercase()
-            val haystack = if (caseSensitive) text else text.lowercase()
-            var idx = 0
-            while (idx <= haystack.length - needle.length) {
-                val found = haystack.indexOf(needle, idx)
-                if (found < 0) break
-                val range = found until found + needle.length
-                if (wholeWord && !isWholeWord(text, range)) {
-                    idx = found + 1
-                    continue
-                }
-                result.add(range)
-                idx = found + needle.length.coerceAtLeast(1)
-            }
-        }
-    } catch (_: Exception) { /* invalid regex */ }
-    return result
-}
-
-private fun isWholeWord(text: String, range: IntRange): Boolean {
-    val beforeOk = range.first == 0 || !text[range.first - 1].isLetterOrDigit()
-    val afterOk = range.last + 1 >= text.length || !text[range.last + 1].isLetterOrDigit()
-    return beforeOk && afterOk
-}
+/** 常用编码列表（保存时按所选编码与 BOM 写回）。 */
+private fun encodingOptions(): List<TextEncoding> = listOf(
+    TextEncoding.UTF8,
+    TextEncoding(
+        "UTF-8 (BOM)",
+        Charsets.UTF_8,
+        byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+    ),
+    TextEncoding(
+        "UTF-16 LE",
+        Charset.forName("UTF-16LE"),
+        byteArrayOf(0xFF.toByte(), 0xFE.toByte())
+    ),
+    TextEncoding(
+        "UTF-16 BE",
+        Charset.forName("UTF-16BE"),
+        byteArrayOf(0xFE.toByte(), 0xFF.toByte())
+    ),
+    TextEncoding("GBK", Charset.forName("GBK"), ByteArray(0)),
+    TextEncoding("Big5", Charset.forName("Big5"), ByteArray(0)),
+    TextEncoding("ISO-8859-1", Charsets.ISO_8859_1, ByteArray(0))
+)

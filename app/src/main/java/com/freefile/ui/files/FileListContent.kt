@@ -1,9 +1,14 @@
 package com.freefile.ui.files
 
+import android.content.ClipData
+import android.content.ClipDescription
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.draganddrop.dragAndDropSource
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +40,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Movie
@@ -55,10 +61,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.DragAndDropTransferData
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -81,9 +92,11 @@ import coil.request.ImageRequest
 import com.freefile.R
 import com.freefile.util.Format
 import com.freefile.vfs.VfsEntry
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.UUID
 
 /** 缩略图分页大小：每页 [ThumbPageSize] 项，只加载当前页与前后各一页。 */
 private const val ThumbPageSize = 24
@@ -145,6 +158,10 @@ fun FileListContent(
     onOpen: (VfsEntry) -> Unit,
     onLongPress: (VfsEntry) -> Unit,
     onGoUp: () -> Unit,
+    /** 仅由独立拖拽手柄调用；选中项被拖动时移动整个选择集。 */
+    onDragEntries: (VfsEntry) -> List<VfsEntry> = { listOf(it) },
+    /** 拖放到当前目录或某个子目录，目标路径作为第二个参数。 */
+    onDropEntries: (List<VfsEntry>, String) -> Unit = { _, _ -> },
     /** 完成"返回上级后定位到原目录"的滚动后调用，用于清空一次性定位标记。 */
     onScrollConsumed: () -> Unit = {},
     /** 完成双窗格交换后的滚动位置恢复后调用，用于清空一次性恢复标记。 */
@@ -245,22 +262,27 @@ fun FileListContent(
         }
     }
 
-    // 分页预取：窗口内条目解码为缩略图放入 Coil 缓存，滚动翻页时增量加载
+    // 分页预取只覆盖当前窗口。窗口切换或离开页面时取消未完成的预取；
+    // 可见条目自身的 SubcomposeAsyncImage 也会在退出组合时取消其请求。
     val context = LocalContext.current
     LaunchedEffect(thumbPages, state.entries, state.showThumbnails, state.viewMode) {
-        if (!state.showThumbnails) return@LaunchedEffect
-        val lastIndex = state.entries.lastIndex
-        if (lastIndex < 0) return@LaunchedEffect
+        if (!state.showThumbnails || state.entries.isEmpty()) return@LaunchedEffect
         val sizePx = if (state.viewMode == ViewMode.LIST) ThumbListSize else ThumbGridSize
-        for (i in thumbPages.first..minOf(thumbPages.last, lastIndex)) {
-            val entry = state.entries[i]
-            if (!canThumbnail(entry)) continue
-            context.imageLoader.enqueue(
-                ImageRequest.Builder(context)
-                    .data(File(entry.path))
-                    .size(sizePx)
-                    .build()
-            )
+        val requests = ArrayList<coil.request.Disposable>()
+        try {
+            for (i in thumbPages.first..minOf(thumbPages.last, state.entries.lastIndex)) {
+                val entry = state.entries[i]
+                if (!canThumbnail(entry)) continue
+                requests += context.imageLoader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(File(entry.path))
+                        .size(sizePx)
+                        .build()
+                )
+            }
+            awaitCancellation()
+        } finally {
+            requests.forEach { it.dispose() }
         }
     }
 
@@ -268,7 +290,11 @@ fun FileListContent(
     fun thumbEnabled(index: Int): Boolean =
         state.showThumbnails && index in thumbPages && canThumbnail(state.entries[index])
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .fileDropTarget(state.path, onDropEntries)
+    ) {
         when {
             state.loading -> {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
@@ -338,7 +364,9 @@ fun FileListContent(
                             showSizes = state.showSizes,
                             thumbnail = thumbEnabled(index),
                             onOpen = handleOpen,
-                            onLongPress = handleLongPress
+                            onLongPress = handleLongPress,
+                            onDragEntries = onDragEntries,
+                            onDropEntries = onDropEntries
                         )
                     }
                 }
@@ -367,7 +395,9 @@ fun FileListContent(
                             showSizes = state.showSizes,
                             thumbnail = thumbEnabled(index),
                             onOpen = handleOpen,
-                            onLongPress = handleLongPress
+                            onLongPress = handleLongPress,
+                            onDragEntries = onDragEntries,
+                            onDropEntries = onDropEntries
                         )
                     }
                 }
@@ -579,7 +609,9 @@ private fun FileRow(
     showSizes: Boolean,
     thumbnail: Boolean,
     onOpen: (VfsEntry) -> Unit,
-    onLongPress: (VfsEntry) -> Unit
+    onLongPress: (VfsEntry) -> Unit,
+    onDragEntries: (VfsEntry) -> List<VfsEntry>,
+    onDropEntries: (List<VfsEntry>, String) -> Unit
 ) {
     val folderLabel = stringResource(R.string.folder_label)
     val subtitle = remember(entry.path, entry.size, entry.lastModified, showSizes, folderLabel) {
@@ -603,6 +635,10 @@ private fun FileRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(CompactRowHeight)
+            .then(
+                if (entry.isDirectory) Modifier.fileDropTarget(entry.path, onDropEntries)
+                else Modifier
+            )
             .background(
                 if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
                 else Color.Transparent
@@ -645,6 +681,15 @@ private fun FileRow(
                 style = TextStyle(fontSize = 11.sp, color = subtitleColor)
             )
         }
+        Icon(
+            imageVector = Icons.Rounded.DragIndicator,
+            contentDescription = stringResource(R.string.drag_to_move),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .padding(start = 4.dp)
+                .size(20.dp)
+                .fileDragSource(entry, onDragEntries)
+        )
         if (selected) {
             Icon(
                 imageVector = Icons.Rounded.CheckCircle,
@@ -666,7 +711,9 @@ private fun FileGridCell(
     showSizes: Boolean,
     thumbnail: Boolean,
     onOpen: (VfsEntry) -> Unit,
-    onLongPress: (VfsEntry) -> Unit
+    onLongPress: (VfsEntry) -> Unit,
+    onDragEntries: (VfsEntry) -> List<VfsEntry>,
+    onDropEntries: (List<VfsEntry>, String) -> Unit
 ) {
     val sizeText = remember(entry.path, entry.size, showSizes) {
         if (entry.isDirectory || !showSizes) "" else Format.size(entry.size)
@@ -676,6 +723,10 @@ private fun FileGridCell(
         modifier = Modifier
             .padding(2.dp)
             .clip(RoundedCornerShape(12.dp))
+            .then(
+                if (entry.isDirectory) Modifier.fileDropTarget(entry.path, onDropEntries)
+                else Modifier
+            )
             .background(
                 if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
                 else Color.Transparent
@@ -701,6 +752,15 @@ private fun FileGridCell(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(RoundedCornerShape(8.dp))
+            )
+            Icon(
+                imageVector = Icons.Rounded.DragIndicator,
+                contentDescription = stringResource(R.string.drag_to_move),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .size(24.dp)
+                    .fileDragSource(entry, onDragEntries)
             )
             if (selected) {
                 Icon(
@@ -729,5 +789,95 @@ private fun FileGridCell(
                 maxLines = 1
             )
         }
+    }
+}
+
+/** 仅拖手柄监听拖拽，条目主体仍由原 combinedClickable 处理点击和多选。 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.fileDragSource(
+    entry: VfsEntry,
+    entriesProvider: (VfsEntry) -> List<VfsEntry>
+): Modifier {
+    val currentProvider by rememberUpdatedState(entriesProvider)
+    return dragAndDropSource {
+        detectDragGestures(
+            onDragStart = {
+                val entries = currentProvider(entry)
+                if (entries.isNotEmpty()) {
+                    startTransfer(
+                        DragAndDropTransferData(clipData = FileDragSession.create(entries))
+                    )
+                }
+            },
+            onDrag = { change, _ -> change.consume() }
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.fileDropTarget(
+    targetDir: String,
+    onDropEntries: (List<VfsEntry>, String) -> Unit
+): Modifier {
+    val currentOnDrop by rememberUpdatedState(onDropEntries)
+    val target = remember(targetDir) {
+        object : DragAndDropTarget {
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                val token = event.toAndroidDragEvent().clipData
+                    ?.takeIf { it.itemCount > 0 }
+                    ?.getItemAt(0)?.text?.toString()
+                    ?: return false
+                val entries = FileDragSession.consume(token)
+                if (entries.isEmpty()) return false
+                currentOnDrop(entries, targetDir)
+                return true
+            }
+
+            override fun onEnded(event: DragAndDropEvent) {
+                FileDragSession.clear()
+            }
+        }
+    }
+    return dragAndDropTarget(
+        shouldStartDragAndDrop = { event ->
+            event.toAndroidDragEvent().clipDescription
+                ?.hasMimeType(FileDragSession.MIME_TYPE) == true
+        },
+        target = target
+    )
+}
+
+/** 应用内拖放会话；ClipData 只携带随机令牌，不向其他应用暴露文件路径。 */
+private object FileDragSession {
+    const val MIME_TYPE = "application/x.freefile.files"
+    private var token: String? = null
+    private var entries: List<VfsEntry> = emptyList()
+
+    @Synchronized
+    fun create(dragged: List<VfsEntry>): ClipData {
+        val newToken = UUID.randomUUID().toString()
+        token = newToken
+        entries = dragged.toList()
+        return ClipData(
+            ClipDescription("FreeFile files", arrayOf(MIME_TYPE)),
+            ClipData.Item(newToken)
+        )
+    }
+
+    @Synchronized
+    fun consume(candidate: String): List<VfsEntry> {
+        if (candidate != token) return emptyList()
+        val result = entries
+        token = null
+        entries = emptyList()
+        return result
+    }
+
+    @Synchronized
+    fun clear() {
+        token = null
+        entries = emptyList()
     }
 }

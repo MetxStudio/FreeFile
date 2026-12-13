@@ -1,7 +1,10 @@
 package com.freefile.tools.pdfviewer
 
 import android.content.Intent
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.net.Uri
+import android.view.View
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,14 +22,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,12 +48,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,52 +76,229 @@ import com.github.barteksc.pdfviewer.listener.OnLoadCompleteListener
 import com.github.barteksc.pdfviewer.listener.OnPageChangeListener
 import com.github.barteksc.pdfviewer.scroll.DefaultScrollHandle
 import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 
 /**
- * PDF 查看器屏幕：
- *  - 顶栏：文件名 + 当前页/总页数，返回键、打开文件（后备）
- *  - 底栏：缩小/放大 + 页码跳转 + 分享 + 详情
- *  - 主体：PDFView 渲染，垂直滚动，双击缩放
- *
- * 兼容 AndroidPdfViewer 2.0.2：监听器接口、zoomCenteredTo。
+ * PDF viewer screen. AndroidPdfViewer owns display; PdfBox is used only for outline/text IO.
+ * The original documentKey remains the persistence identity for materialized remote/SAF files.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PdfViewerScreen(
     externalUri: Uri?,
+    documentKey: String? = null,
     onBack: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val readingPrefs = remember {
+        context.getSharedPreferences("pdf_reading", android.content.Context.MODE_PRIVATE)
+    }
+    fun savedPage(key: String?): Int = key?.let { readingPrefs.getInt("page_$it", 0) } ?: 0
 
-    // 当前生效的 Uri：外部传入优先，用户手动选择可覆盖
     var pdfUri by remember { mutableStateOf<Uri?>(externalUri) }
-    var currentPage by remember { mutableIntStateOf(0) }
+    var activeDocumentKey by remember {
+        mutableStateOf<String?>(documentKey ?: externalUri?.toString())
+    }
+    var currentPage by remember { mutableIntStateOf(savedPage(activeDocumentKey)) }
     var pageCount by remember { mutableIntStateOf(0) }
     var pdfViewRef by remember { mutableStateOf<PDFView?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    // 页码跳转对话框
     var showPageJump by remember { mutableStateOf(false) }
-    // 详情对话框
     var showDetails by remember { mutableStateOf(false) }
+    var showMore by remember { mutableStateOf(false) }
+    var showOutline by remember { mutableStateOf(false) }
+    var showBookmarks by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var showThumbnails by remember { mutableStateOf(false) }
 
-    // 外部 Uri 变化时同步（onNewIntent 场景）
-    LaunchedEffect(externalUri) {
-        if (externalUri != null && externalUri != pdfUri) {
+    var nightMode by remember { mutableStateOf(readingPrefs.getBoolean("night_mode", false)) }
+    var bookmarks by remember { mutableStateOf<Set<Int>>(emptySet()) }
+
+    var outlineEntries by remember { mutableStateOf<List<PdfOutlineEntry>>(emptyList()) }
+    var outlineLoaded by remember { mutableStateOf(false) }
+    var outlineError by remember { mutableStateOf<String?>(null) }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var searchMatches by remember { mutableStateOf<List<PdfTextMatch>>(emptyList()) }
+    var selectedSearchIndex by remember { mutableIntStateOf(-1) }
+    var isSearching by remember { mutableStateOf(false) }
+    var hasSearched by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
+
+    fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+
+    fun persistPage(page: Int) {
+        activeDocumentKey?.let { key ->
+            readingPrefs.edit().putInt("page_$key", page).apply()
+        }
+    }
+
+    fun jumpToPage(page: Int) {
+        if (pageCount <= 0) return
+        val safePage = page.coerceIn(0, pageCount - 1)
+        pdfViewRef?.jumpTo(safePage, true)
+        currentPage = safePage
+        persistPage(safePage)
+    }
+
+    fun loadBookmarks(key: String?): Set<Int> {
+        key ?: return emptySet()
+        return readingPrefs.getStringSet("bookmarks_$key", emptySet())
+            ?.mapNotNull { it.toIntOrNull() }
+            ?.filter { it >= 0 }
+            ?.toSet()
+            .orEmpty()
+    }
+
+    fun saveBookmarks(pages: Set<Int>) {
+        bookmarks = pages
+        activeDocumentKey?.let { key ->
+            readingPrefs.edit()
+                .putStringSet("bookmarks_$key", pages.map(Int::toString).toSet())
+                .apply()
+        }
+    }
+
+    fun toggleCurrentBookmark() {
+        if (pageCount <= 0) return
+        val page = currentPage.coerceIn(0, pageCount - 1)
+        val wasSaved = bookmarks.contains(page)
+        saveBookmarks(if (wasSaved) bookmarks - page else bookmarks + page)
+        toast(
+            context.getString(
+                if (wasSaved) R.string.pdf_w1_bookmark_removed else R.string.pdf_w1_bookmark_added,
+                page + 1
+            )
+        )
+    }
+
+    fun selectSearchMatch(index: Int) {
+        if (searchMatches.isEmpty()) return
+        val safeIndex = (index % searchMatches.size + searchMatches.size) % searchMatches.size
+        selectedSearchIndex = safeIndex
+        jumpToPage(searchMatches[safeIndex].pageIndex)
+    }
+
+    fun startSearch() {
+        val uri = pdfUri ?: return
+        val query = searchQuery.trim()
+        if (query.isEmpty() || isSearching) return
+        searchJob?.cancel()
+        searchJob = scope.launch {
+            isSearching = true
+            hasSearched = false
+            searchError = null
+            searchMatches = emptyList()
+            selectedSearchIndex = -1
+            try {
+                val matches = PdfBoxDocumentTools.searchText(context, uri, query)
+                searchMatches = matches
+                hasSearched = true
+                if (matches.isNotEmpty()) {
+                    val nearest = matches.indexOfFirst { it.pageIndex >= currentPage }
+                        .let { if (it >= 0) it else 0 }
+                    selectSearchMatch(nearest)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                searchError = context.getString(
+                    R.string.pdf_w1_search_failed,
+                    t.message ?: t.javaClass.simpleName
+                )
+                hasSearched = true
+            } finally {
+                if (searchJob === currentCoroutineContext()[Job]) {
+                    isSearching = false
+                    searchJob = null
+                }
+            }
+        }
+    }
+
+    // onNewIntent: keep the original key rather than the temporary materialized file URI.
+    LaunchedEffect(externalUri, documentKey) {
+        if (externalUri != null) {
             pdfUri = externalUri
-            currentPage = 0
+            activeDocumentKey = documentKey ?: externalUri.toString()
+            currentPage = savedPage(activeDocumentKey)
             pageCount = 0
             errorMessage = null
         }
     }
 
-    // 后备：用户主动选择文件（SAF）
+    LaunchedEffect(activeDocumentKey) {
+        bookmarks = loadBookmarks(activeDocumentKey)
+    }
+
+    LaunchedEffect(pdfUri) {
+        searchJob?.cancel()
+        isSearching = false
+        hasSearched = false
+        searchError = null
+        searchMatches = emptyList()
+        selectedSearchIndex = -1
+        showSearch = false
+        showThumbnails = false
+        showOutline = false
+        showBookmarks = false
+        outlineEntries = emptyList()
+        outlineError = null
+        outlineLoaded = false
+        val uri = pdfUri
+        if (uri != null) {
+            try {
+                outlineEntries = PdfBoxDocumentTools.readOutline(context, uri)
+                outlineLoaded = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                outlineError = context.getString(
+                    R.string.pdf_w1_outline_load_failed,
+                    t.message ?: t.javaClass.simpleName
+                )
+                outlineLoaded = true
+            }
+        }
+    }
+
+    DisposableEffect(pdfUri) {
+        onDispose { searchJob?.cancel() }
+    }
+
+    // Open the thumbnail descriptor only while the sidebar is visible.
+    val thumbnailProvider by produceState<PdfThumbnailProvider?>(
+        initialValue = null,
+        pdfUri,
+        showThumbnails
+    ) {
+        value = null
+        val uri = pdfUri
+        if (uri == null || !showThumbnails) return@produceState
+        val provider = try {
+            PdfThumbnailProvider.open(context, uri)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
+        }
+        value = provider
+        awaitDispose { provider?.close() }
+    }
+
     val pickPdf = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         uri?.let {
             ensureReadPermission(context, it)
             pdfUri = it
-            currentPage = 0
+            activeDocumentKey = it.toString()
+            currentPage = savedPage(activeDocumentKey)
             pageCount = 0
             errorMessage = null
         }
@@ -132,9 +321,7 @@ fun PdfViewerScreen(
         }
     }
 
-    fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-
-    /** 分享当前 PDF：file:// 用 FileProvider 转 content://；content:// 直接分享。 */
+    /** Share the current PDF, converting file:// through the existing FileProvider. */
     fun sharePdf() {
         val uri = pdfUri ?: return
         try {
@@ -180,13 +367,108 @@ fun PdfViewerScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = null
-                        )
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
                     }
                 },
                 actions = {
+                    if (pdfUri != null) {
+                        IconButton(onClick = {
+                            showSearch = true
+                            showThumbnails = false
+                        }) {
+                            Icon(
+                                Icons.Rounded.Search,
+                                contentDescription = stringResource(R.string.pdf_w1_search)
+                            )
+                        }
+                        IconButton(
+                            onClick = { toggleCurrentBookmark() },
+                            enabled = pageCount > 0
+                        ) {
+                            Icon(
+                                if (bookmarks.contains(currentPage)) Icons.Rounded.Bookmark
+                                else Icons.Rounded.BookmarkBorder,
+                                contentDescription = stringResource(
+                                    if (bookmarks.contains(currentPage)) R.string.pdf_w1_remove_bookmark
+                                    else R.string.pdf_w1_add_bookmark
+                                )
+                            )
+                        }
+                        Box {
+                            IconButton(onClick = { showMore = true }) {
+                                Icon(
+                                    Icons.Rounded.MoreVert,
+                                    contentDescription = stringResource(R.string.pdf_w1_more)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showMore,
+                                onDismissRequest = { showMore = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.pdf_w1_outline)) },
+                                    onClick = {
+                                        showMore = false
+                                        showOutline = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.pdf_w1_bookmarks)) },
+                                    onClick = {
+                                        showMore = false
+                                        showBookmarks = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.pdf_w1_thumbnails)) },
+                                    enabled = pageCount > 0,
+                                    onClick = {
+                                        showMore = false
+                                        showSearch = false
+                                        showThumbnails = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                if (nightMode) R.string.pdf_w1_day_mode
+                                                else R.string.pdf_w1_night_mode
+                                            )
+                                        )
+                                    },
+                                    onClick = {
+                                        showMore = false
+                                        nightMode = !nightMode
+                                        readingPrefs.edit().putBoolean("night_mode", nightMode).apply()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.pdf_w1_print)) },
+                                    onClick = {
+                                        showMore = false
+                                        val uri = pdfUri
+                                        if (uri != null) {
+                                            try {
+                                                PdfSystemPrinter.print(
+                                                    context,
+                                                    uri,
+                                                    fileName ?: "document.pdf"
+                                                )
+                                            } catch (t: Throwable) {
+                                                toast(
+                                                    context.getString(
+                                                        R.string.pdf_w1_print_failed,
+                                                        t.message ?: t.javaClass.simpleName
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
                     IconButton(onClick = { pickPdf.launch(arrayOf("application/pdf")) }) {
                         Icon(
                             Icons.Rounded.FolderOpen,
@@ -255,7 +537,6 @@ fun PdfViewerScreen(
         ) {
             val uri = pdfUri
             if (uri == null) {
-                // 空状态：无外部传入，提示选择
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(stringResource(R.string.pdf_no_file))
                     Spacer(Modifier.height(16.dp))
@@ -266,27 +547,83 @@ fun PdfViewerScreen(
                     }
                 }
             } else {
-                key(uri.toString()) {
+                key(uri.toString(), nightMode) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx ->
                             PDFView(ctx, null).apply {
                                 setBackgroundColor(android.graphics.Color.LTGRAY)
+                                applyNightColorFilter(this, nightMode)
                                 loadPdf(
                                     pdfView = this,
                                     uri = uri,
                                     startPage = currentPage,
                                     onPageChanged = { page, total ->
-                                        currentPage = page
-                                        pageCount = total
+                                        if (total > 0) {
+                                            currentPage = page.coerceIn(0, total - 1)
+                                            pageCount = total
+                                            persistPage(currentPage)
+                                        }
                                     },
-                                    onLoadComplete = { total -> pageCount = total },
+                                    onLoadComplete = { total, restoredPage ->
+                                        pageCount = total
+                                        if (total > 0) {
+                                            currentPage = restoredPage
+                                            persistPage(restoredPage)
+                                        }
+                                    },
                                     onError = { msg -> errorMessage = msg }
                                 )
                                 pdfViewRef = this
                             }
                         },
                         update = { pdfViewRef = it }
+                    )
+                    DisposableEffect(Unit) {
+                        val ownedView = pdfViewRef
+                        onDispose {
+                            ownedView?.recycle()
+                            if (pdfViewRef === ownedView) pdfViewRef = null
+                        }
+                    }
+                }
+
+                if (showThumbnails && pageCount > 0) {
+                    PdfThumbnailSidebar(
+                        provider = thumbnailProvider,
+                        pageCount = pageCount,
+                        currentPage = currentPage,
+                        onPageSelected = { jumpToPage(it) },
+                        onClose = { showThumbnails = false },
+                        modifier = Modifier.align(Alignment.CenterStart)
+                    )
+                }
+
+                if (showSearch) {
+                    PdfSearchPanel(
+                        query = searchQuery,
+                        isSearching = isSearching,
+                        hasSearched = hasSearched,
+                        matches = searchMatches,
+                        selectedIndex = selectedSearchIndex,
+                        error = searchError,
+                        onQueryChange = {
+                            searchJob?.cancel()
+                            searchQuery = it
+                            searchMatches = emptyList()
+                            selectedSearchIndex = -1
+                            searchError = null
+                            hasSearched = false
+                        },
+                        onSearch = { startSearch() },
+                        onSelect = { selectSearchMatch(it) },
+                        onPrevious = { selectSearchMatch(selectedSearchIndex - 1) },
+                        onNext = { selectSearchMatch(selectedSearchIndex + 1) },
+                        onClose = {
+                            searchJob?.cancel()
+                            showSearch = false
+                        },
+                        modifier = Modifier.align(Alignment.TopCenter)
                     )
                 }
 
@@ -310,20 +647,43 @@ fun PdfViewerScreen(
         }
     }
 
-    // 页码跳转对话框
     if (showPageJump) {
         PageJumpDialog(
             currentPage = currentPage,
             pageCount = pageCount,
             onJump = { page ->
-                pdfViewRef?.jumpTo(page, true)
+                jumpToPage(page)
                 showPageJump = false
             },
             onDismiss = { showPageJump = false }
         )
     }
 
-    // 详情对话框
+    if (showOutline) {
+        PdfOutlineDialog(
+            entries = outlineEntries,
+            error = outlineError,
+            loaded = outlineLoaded,
+            onSelect = {
+                jumpToPage(it)
+                showOutline = false
+            },
+            onDismiss = { showOutline = false }
+        )
+    }
+
+    if (showBookmarks) {
+        PdfBookmarksDialog(
+            pages = bookmarks.filter { it in 0 until pageCount }.toSet(),
+            onSelect = {
+                jumpToPage(it)
+                showBookmarks = false
+            },
+            onDelete = { saveBookmarks(bookmarks - it) },
+            onDismiss = { showBookmarks = false }
+        )
+    }
+
     if (showDetails) {
         PdfDetailsDialog(
             uri = pdfUri,
@@ -335,7 +695,7 @@ fun PdfViewerScreen(
     }
 }
 
-/** 底栏按钮：图标在上，文字在下。 */
+/** Bottom action: icon above label. */
 @Composable
 private fun BottomAction(
     icon: ImageVector,
@@ -360,7 +720,6 @@ private fun BottomAction(
     }
 }
 
-/** 页码跳转对话框 */
 @Composable
 private fun PageJumpDialog(
     currentPage: Int,
@@ -406,7 +765,7 @@ private fun PageJumpDialog(
     )
 }
 
-/** 详情对话框：文件名/路径/页数/大小 */
+/** Existing details dialog: name/path/page count/size. */
 @Composable
 private fun PdfDetailsDialog(
     uri: Uri?,
@@ -416,17 +775,15 @@ private fun PdfDetailsDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val details = remember(uri, fileName, pageCount) {
+    val details = remember(uri, fileName, pageCount, currentPage) {
         buildString {
             append(fileName ?: "-").append('\n')
             append(context.getString(R.string.media_detail_type)).append(" PDF").append('\n')
             if (pageCount > 0) {
-                append(context.getString(R.string.pdf_detail_pages))
-                    .append(" $pageCount\n")
+                append(context.getString(R.string.pdf_detail_pages)).append(" $pageCount\n")
                 append(context.getString(R.string.pdf_detail_current_page))
                     .append(" ${currentPage + 1}\n")
             }
-            // 大小（仅 file:// 可准确获取）
             if (uri?.scheme == "file") {
                 val f = File(uri.path ?: "")
                 if (f.exists()) {
@@ -451,22 +808,40 @@ private fun PdfDetailsDialog(
     )
 }
 
-/** 抽取 PDFView 的加载配置（AndroidPdfViewer 2.0.2 API：监听器接口，无 spacing/FitPolicy） */
+/** Invert the composed PDF viewport while retaining the original renderer and touch handling. */
+private fun applyNightColorFilter(pdfView: PDFView, enabled: Boolean) {
+    if (!enabled) {
+        pdfView.setLayerType(View.LAYER_TYPE_NONE, null)
+        return
+    }
+    val invert = ColorMatrixColorFilter(
+        floatArrayOf(
+            -1f, 0f, 0f, 0f, 255f,
+            0f, -1f, 0f, 0f, 255f,
+            0f, 0f, -1f, 0f, 255f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    pdfView.setLayerType(View.LAYER_TYPE_HARDWARE, Paint().apply { colorFilter = invert })
+}
+
+/** AndroidPdfViewer 2.0.2 loading configuration. */
 private fun loadPdf(
     pdfView: PDFView,
     uri: Uri,
     startPage: Int,
     onPageChanged: (Int, Int) -> Unit,
-    onLoadComplete: (Int) -> Unit,
+    onLoadComplete: (Int, Int) -> Unit,
     onError: (String) -> Unit
 ) {
     try {
         pdfView.fromUri(uri)
-            .defaultPage(startPage)
+            // Always let the library open on a valid page, then restore/clamp the saved page onLoad.
+            .defaultPage(0)
             .enableSwipe(true)
-            .swipeHorizontal(false)              // 垂直滚动
+            .swipeHorizontal(false)
             .enableDoubletap(true)
-            .enableAnnotationRendering(true)     // 渲染注解
+            .enableAnnotationRendering(true)
             .scrollHandle(DefaultScrollHandle(pdfView.context))
             .onPageChange(object : OnPageChangeListener {
                 override fun onPageChanged(page: Int, pageCount: Int) {
@@ -475,7 +850,9 @@ private fun loadPdf(
             })
             .onLoad(object : OnLoadCompleteListener {
                 override fun loadComplete(nbPages: Int) {
-                    onLoadComplete(nbPages)
+                    val safeStart = if (nbPages > 0) startPage.coerceIn(0, nbPages - 1) else 0
+                    if (nbPages > 0 && startPage != 0) pdfView.jumpTo(safeStart, false)
+                    onLoadComplete(nbPages, safeStart)
                 }
             })
             .onError(object : OnErrorListener {

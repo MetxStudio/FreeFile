@@ -132,13 +132,27 @@ object FileOperations {
         startFiles: Int,
         startBytes: Long,
         totalFiles: Int,
-        totalBytes: Long
+        totalBytes: Long,
+        completedPaths: MutableSet<String>? = null
     ): Int {
         val dstEngine = EngineSelector.select(targetDir)
         var filesDone = startFiles
         var bytesDone = startBytes
+        var currentFile = ""
+        // 字节级进度节流：累计超过阈值才回调，避免每 8KB 刷新一次 UI
+        var pendingNotify = 0L
+        val onChunk: (Int) -> Unit = { n ->
+            bytesDone += n
+            pendingNotify += n
+            if (pendingNotify >= 256 * 1024) {
+                pendingNotify = 0
+                onProgress(filesDone, totalFiles, bytesDone, totalBytes, currentFile)
+            }
+            if (isCancelled()) throw CancellationException("用户取消")
+        }
 
         fun tick(current: String) {
+            currentFile = current
             onProgress(filesDone, totalFiles, bytesDone, totalBytes, current)
             if (isCancelled()) throw CancellationException("用户取消")
         }
@@ -173,16 +187,15 @@ object FileOperations {
                     val cDest = joinPath(destPath, rel)
                     tick(child.path)
                     if (child.isDirectory) dstEngine.mkdirs(cDest)
-                    else copySingle(EngineSelector.select(child.path), dstEngine, child.path, cDest)
+                    else copySingle(EngineSelector.select(child.path), dstEngine, child.path, cDest, onChunk)
                     filesDone++
-                    bytesDone += child.size
                 }
             } else {
                 tick(entry.path)
-                copySingle(EngineSelector.select(entry.path), dstEngine, entry.path, destPath)
+                copySingle(EngineSelector.select(entry.path), dstEngine, entry.path, destPath, onChunk)
                 filesDone++
-                bytesDone += entry.size
             }
+            completedPaths?.add(entry.path)
             tick(entry.path)
         }
         onProgress(filesDone, totalFiles, totalBytes, totalBytes, "")
@@ -207,6 +220,7 @@ object FileOperations {
         var filesDone = 0
         var bytesDone = 0L
         val fallback = mutableListOf<Pair<VfsEntry, List<VfsEntry>>>()
+        val completedPaths = mutableSetOf<String>()
 
         fun tick(current: String) {
             onProgress(filesDone, totalFiles, bytesDone, totalBytes, current)
@@ -249,6 +263,7 @@ object FileOperations {
                     false
                 }
                 if (renamed) {
+                    completedPaths.add(entry.path)
                     filesDone += list.size
                     bytesDone += list.sumOf { if (it.isDirectory) 0 else it.size }
                     tick(entry.path)
@@ -259,7 +274,10 @@ object FileOperations {
         }
 
         val finalDone = if (fallback.isNotEmpty()) {
-            copyAll(fallback, targetDir, actionMap, renameMap, conflicts, onProgress, isCancelled, filesDone, bytesDone, totalFiles, totalBytes)
+            copyAll(
+                fallback, targetDir, actionMap, renameMap, conflicts, onProgress, isCancelled,
+                filesDone, bytesDone, totalFiles, totalBytes, completedPaths
+            )
         } else {
             onProgress(filesDone, totalFiles, bytesDone, totalBytes, "")
             filesDone
@@ -267,7 +285,7 @@ object FileOperations {
 
         // 删除源（跳过项不删；rename 成功的源已不存在，exists 检查避免重复删除报错）
         for (entry in entries) {
-            if (actionMap[entry.path] == ConflictAction.SKIP) continue
+            if (entry.path !in completedPaths) continue
             val engine = EngineSelector.select(entry.path)
             if (engine.exists(entry.path)) {
                 engine.delete(entry.path, recursive = entry.isDirectory)
@@ -295,14 +313,15 @@ object FileOperations {
         return done
     }
 
-    /** 单文件复制（跨引擎流式桥接）。 */
-    private suspend fun copySingle(src: FileEngine, dst: FileEngine, srcPath: String, dstPath: String) {
-        if (src === dst && src.canAccess(srcPath) && src.canAccess(dstPath.substringBeforeLast('/'))) {
-            // 同引擎：尝试流复制（引擎内 rename 不适用于复制）
-            streamCopy(src.openInputStream(srcPath), dst.openOutputStream(dstPath))
-            return
-        }
-        streamCopy(src.openInputStream(srcPath), dst.openOutputStream(dstPath))
+    /** 单文件复制（跨引擎流式桥接），onChunk 回报每块字节数以驱动字节级进度。 */
+    private suspend fun copySingle(
+        src: FileEngine,
+        dst: FileEngine,
+        srcPath: String,
+        dstPath: String,
+        onChunk: (Int) -> Unit = {}
+    ) {
+        streamCopy(src.openInputStream(srcPath), dst.openOutputStream(dstPath), onChunk)
     }
 
     /** 流式复制 + 进度累加。 */

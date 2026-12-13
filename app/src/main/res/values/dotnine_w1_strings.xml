@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dotnine_w1_batch">批量转换/导出</string>
+    <string name="dotnine_w1_batch_title">批量转换 / 导出</string>
+    <string name="dotnine_w1_batch_sources">已选择 %1$d 张图片</string>
+    <string name="dotnine_w1_batch_reselect">重新选择图片</string>
+    <string name="dotnine_w1_batch_running">正在后台转换：%1$d/%2$d</string>
+    <string name="dotnine_w1_batch_done">转换完成：成功 %1$d，失败 %2$d</string>
+    <string name="dotnine_w1_batch_no_sources">请先选择 PNG 图片</string>
+    <string name="dotnine_w1_batch_failed">批量转换失败</string>
+    <string name="dotnine_w1_batch_choose_destination">选择目录并导出</string>
+    <string name="dotnine_w1_batch_destination_hint">导出时自动避开同名文件，失败会清理半成品，原图不会被覆盖。</string>
+    <string name="dotnine_w1_convert">转为 .9.png</string>
+    <string name="dotnine_w1_grid">网格</string>
+    <string name="dotnine_w1_rulers">标尺</string>
+    <string name="dotnine_w1_guide_input">坐标</string>
+    <string name="dotnine_w1_guide_input_title">引导线像素范围</string>
+    <string name="dotnine_w1_guide_start">起始像素（从 0 开始）</string>
+    <string name="dotnine_w1_guide_end">结束像素（不包含）</string>
+    <string name="dotnine_w1_guide_range_length">当前边长度：%1$d px</string>
+    <string name="dotnine_w1_guide_range_hint">应用后会替换当前边的引导线；结束坐标不包含在标记范围内。</string>
+    <string name="dotnine_w1_guide_invalid">范围无效：需满足 0 ≤ 起始 &lt; 结束 ≤ 当前边长度</string>
+    <string name="dotnine_w1_edge_top">上 · 拉伸</string>
+    <string name="dotnine_w1_edge_bottom">下 · 内容</string>
+    <string name="dotnine_w1_edge_left">左 · 拉伸</string>
+    <string name="dotnine_w1_edge_right">右 · 内容</string>
+    <string name="dotnine_w1_density_scale">%1$s：视觉尺寸 ×%2$s</string>
+</resources>

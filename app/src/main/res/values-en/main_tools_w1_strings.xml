@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drag_to_move">Drag to move files</string>
+    <string name="msg_drag_same_directory">The files are already in the target directory</string>
+    <string name="msg_drag_into_itself">A directory cannot be moved into itself or its subdirectory</string>
+
+    <string name="tool_tray_search_hint">Search tool names or descriptions</string>
+    <string name="tool_tray_clear_search">Clear search</string>
+    <string name="tool_tray_search_no_results">No matching tools</string>
+    <string name="tool_tray_recent">Recently used</string>
+    <string name="tool_tray_group_builtin">Built-in tools</string>
+    <string name="tool_tray_group_editors">Editors and viewers</string>
+    <string name="tool_tray_group_device">Device and transfer</string>
+    <string name="tool_tray_group_external">External tools</string>
+    <string name="tool_tray_unavailable_not_installed">Not installed; launch unavailable</string>
+    <string name="tool_tray_unavailable_files">Cannot accept the current files</string>
+    <string name="tool_tray_requires_file">Open this tool with a file first</string>
+</resources>

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Language
@@ -291,10 +292,17 @@ class OpenWithActivity : AppCompatActivity() {
             entry.extension.equals("mhtml", ignoreCase = true) ||
             entry.extension.equals("xhtml", ignoreCase = true)) && !entry.isDirectory
         val isDocx = entry.extension.equals("docx", ignoreCase = true) && !entry.isDirectory
+        // 内置文本编辑器：仅单个本地文本文件
+        val isPlainText = !entry.isDirectory && files.size == 1 && isText
+        // 点九编辑器：单个编辑，多选时保留列表用于批量转换/导出
+        val isImageForNinePatch = files.isNotEmpty() && files.all {
+            !it.isDirectory && (it.name.endsWith(".9.png", ignoreCase = true) ||
+                it.name.endsWith(".png", ignoreCase = true))
+        }
         val scope = lifecycleScope
         fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
-        fun startMediaViewer(paths: List<String>, initialIndex: Int) {
+        fun startMediaViewer(paths: List<String>, initialIndex: Int, shareAll: Boolean = false) {
             mediaLauncher.launch(
                 Intent(this, com.freefile.ui.media.MediaViewerActivity::class.java)
                     .putStringArrayListExtra(
@@ -304,6 +312,10 @@ class OpenWithActivity : AppCompatActivity() {
                     .putExtra(
                         com.freefile.ui.media.MediaViewerActivity.EXTRA_INITIAL_INDEX,
                         initialIndex
+                    )
+                    .putExtra(
+                        com.freefile.ui.media.MediaViewerActivity.EXTRA_SHARE_ALL,
+                        shareAll
                     )
             )
         }
@@ -329,7 +341,7 @@ class OpenWithActivity : AppCompatActivity() {
             val selected = files.map { it.path }
             // 多选：直接用所选文件；初始页对齐用户点击的那一项
             if (selected.size > 1) {
-                startMediaViewer(selected, selected.indexOf(first.path).coerceAtLeast(0))
+                startMediaViewer(selected, selected.indexOf(first.path).coerceAtLeast(0), shareAll = true)
                 return
             }
             // 单选：后台补全同目录媒体文件，否则只有 1 页、无法左右切换
@@ -362,6 +374,31 @@ class OpenWithActivity : AppCompatActivity() {
             startActivity(
                 Intent(this, com.freefile.tools.web.WebViewerActivity::class.java)
                     .putExtra(com.freefile.tools.web.WebViewerActivity.EXTRA_DOCX_PATH, first.path)
+            )
+            finish()
+        }
+
+        // 内置文本编辑器（sora-editor）
+        fun launchBuiltinTextEditor() {
+            startActivity(
+                Intent(this, com.freefile.ui.TextEditorActivity::class.java)
+                    .putExtra(com.freefile.ui.TextEditorActivity.EXTRA_FILE_PATH, first.path)
+            )
+            finish()
+        }
+
+        // 点九编辑器
+        fun launchDotNineEditor() {
+            startActivity(
+                Intent(this, com.freefile.tools.dotnine.DotNineEditorActivity::class.java)
+                    .putExtra(
+                        com.freefile.tools.dotnine.DotNineEditorActivity.EXTRA_FILE_PATH,
+                        first.path
+                    )
+                    .putStringArrayListExtra(
+                        com.freefile.tools.dotnine.DotNineEditorActivity.EXTRA_FILE_PATHS,
+                        ArrayList(files.map { it.path })
+                    )
             )
             finish()
         }
@@ -519,6 +556,8 @@ class OpenWithActivity : AppCompatActivity() {
                     isPdf = isPdf,
                     isHtml = isHtml,
                     isDocx = isDocx,
+                    isPlainText = isPlainText,
+                    isImageForNinePatch = isImageForNinePatch,
                     defaultCompressDestination = defaultCompressDestination(),
                     defaultExtractDir = defaultExtractDir(first.path),
                     onShare = {
@@ -604,6 +643,8 @@ class OpenWithActivity : AppCompatActivity() {
                     onPdfViewer = { launchPdfViewer() },
                     onWebViewer = { launchWebViewer() },
                     onDocxViewer = { launchDocxViewer() },
+                    onBuiltinTextEditor = { launchBuiltinTextEditor() },
+                    onDotNineEditor = { launchDotNineEditor() },
                     onCompressConfirmed = { dest, fmt, lvl, split -> doCompress(dest, fmt, lvl, split) },
                     onExtractConfirmed = { dir -> doExtract(dir) },
                     cryptoState = cryptoState,
@@ -642,6 +683,8 @@ private fun OpenWithScreen(
     isPdf: Boolean,
     isHtml: Boolean,
     isDocx: Boolean,
+    isPlainText: Boolean,
+    isImageForNinePatch: Boolean,
     defaultCompressDestination: String,
     defaultExtractDir: String,
     onShare: () -> Unit,
@@ -655,6 +698,8 @@ private fun OpenWithScreen(
     onPdfViewer: () -> Unit,
     onWebViewer: () -> Unit,
     onDocxViewer: () -> Unit,
+    onBuiltinTextEditor: () -> Unit,
+    onDotNineEditor: () -> Unit,
     onCompressConfirmed: (destination: String, format: CompressionEngine.Format,
         level: CompressionEngine.Level, splitMb: Long) -> Unit,
     onExtractConfirmed: (targetDir: String) -> Unit,
@@ -707,6 +752,18 @@ private fun OpenWithScreen(
                 item {
                     OpenWithItem(icon = Icons.Rounded.Edit,
                         title = stringResource(R.string.builtin_chooser_text_editor), onClick = onTextEditor)
+                }
+                // 内置文本编辑器
+                item {
+                    OpenWithItem(icon = Icons.Rounded.Description,
+                        title = stringResource(R.string.open_with_builtin_text_editor),
+                        enabled = isPlainText, onClick = onBuiltinTextEditor)
+                }
+                // 点九编辑器
+                item {
+                    OpenWithItem(icon = Icons.Rounded.Image,
+                        title = stringResource(R.string.open_with_dotnine_editor),
+                        enabled = isImageForNinePatch, onClick = onDotNineEditor)
                 }
                 item {
                     OpenWithItem(icon = Icons.Rounded.Apps,

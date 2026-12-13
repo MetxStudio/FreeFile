@@ -12,6 +12,7 @@ import com.freefile.vfs.EngineSelector
 import com.freefile.vfs.VfsEntry
 import com.freefile.vfs.joinPath
 import com.freefile.vfs.pathName
+import com.freefile.vfs.remote.RemoteCredentials
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -32,7 +33,7 @@ class Repository(context: Context) {
     val networkLocations: Flow<List<NetworkLocation>> = db.networkLocationDao().observeAll()
 
     suspend fun addNetworkLocation(location: NetworkLocation) {
-        db.networkLocationDao().upsert(location)
+        db.networkLocationDao().upsert(RemoteCredentials.encrypt(location))
     }
 
     suspend fun removeNetworkLocation(id: String) = db.networkLocationDao().delete(id)

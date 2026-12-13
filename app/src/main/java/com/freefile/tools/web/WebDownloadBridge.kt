@@ -1,6 +1,5 @@
 package com.freefile.tools.web
 
-import android.app.DownloadManager
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -8,216 +7,590 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.widget.Toast
+import androidx.documentfile.provider.DocumentFile
 import com.freefile.R
+import com.freefile.vfs.EngineSelector
+import com.freefile.vfs.LocalFileMaterializer
+import com.freefile.vfs.joinPath
 import java.io.File
 import java.io.FileOutputStream
-import java.io.OutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
 
-enum class WebDownloadStatus { RUNNING, SUCCESS, FAILED }
+enum class WebDownloadStatus { RUNNING, SUCCESS, FAILED, CANCELLED }
+enum class WebDownloadKind { NETWORK, BLOB }
 
-/** 浏览器下载任务（HTTP 与 blob/data 共用），用于页面内进度展示。 */
+/** 可持久化下载记录；source/destination 供失败重试与 VFS 落盘使用。 */
 data class WebDownloadTask(
     val id: Long,
     val name: String,
     val bytes: Long = 0L,
     val total: Long = -1L,
     val status: WebDownloadStatus = WebDownloadStatus.RUNNING,
-    val path: String = ""
+    val path: String = "",
+    val url: String = "",
+    val userAgent: String = "",
+    val contentDisposition: String = "",
+    val mimeType: String = "",
+    val destination: String = "",
+    val kind: WebDownloadKind = WebDownloadKind.NETWORK,
+    val error: String = "",
+    val createdAt: Long = System.currentTimeMillis()
 ) {
-    /** null 表示总大小未知（不确定进度条）。 */
     val progress: Float?
         get() = if (total > 0L) (bytes.toFloat() / total).coerceIn(0f, 1f) else null
 }
 
-/**
- * 全局下载任务中心：系统下载器与 JS 桥都向这里登记任务，
- * WebViewerScreen 订阅 [tasks] 显示实时进度。
- */
+/** 普通网络下载和 blob 分块下载共用的任务、取消、重试与落盘中心。 */
 object WebDownloadCenter {
-    private val seq = AtomicLong(0)
+    private val seq = AtomicLong(System.currentTimeMillis())
+    private val initialized = AtomicBoolean(false)
+    private val lock = Any()
     private val _tasks = MutableStateFlow<List<WebDownloadTask>>(emptyList())
     val tasks: StateFlow<List<WebDownloadTask>> = _tasks.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val httpClient = OkHttpClient()
+    private val jobs = mutableMapOf<Long, Job>()
+    private val blobCancellers = mutableMapOf<Long, () -> Unit>()
+    private lateinit var app: Context
 
-    fun begin(name: String, total: Long = -1L): Long {
+    fun init(context: Context) {
+        if (!initialized.compareAndSet(false, true)) return
+        app = context.applicationContext
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val restored = mutableListOf<WebDownloadTask>()
+        try {
+            val array = JSONArray(prefs.getString(KEY_TASKS, "[]") ?: "[]")
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val task = WebDownloadTask(
+                    id = item.optLong("id"),
+                    name = item.optString("name", "download"),
+                    bytes = item.optLong("bytes", 0L),
+                    total = item.optLong("total", -1L),
+                    status = runCatching {
+                        WebDownloadStatus.valueOf(item.optString("status"))
+                    }.getOrDefault(WebDownloadStatus.FAILED),
+                    path = item.optString("path"),
+                    url = item.optString("url"),
+                    userAgent = item.optString("userAgent"),
+                    contentDisposition = item.optString("contentDisposition"),
+                    mimeType = item.optString("mimeType"),
+                    destination = item.optString("destination"),
+                    kind = runCatching {
+                        WebDownloadKind.valueOf(item.optString("kind"))
+                    }.getOrDefault(WebDownloadKind.NETWORK),
+                    error = item.optString("error"),
+                    createdAt = item.optLong("createdAt", item.optLong("id"))
+                )
+                restored += if (task.status == WebDownloadStatus.RUNNING) {
+                    task.copy(
+                        status = WebDownloadStatus.FAILED,
+                        error = app.getString(R.string.web_download_interrupted)
+                    )
+                } else task
+            }
+        } catch (_: Exception) {
+        }
+        _tasks.value = restored.takeLast(MAX_TASKS)
+        seq.set(maxOf(System.currentTimeMillis(), restored.maxOfOrNull { it.id } ?: 0L))
+        persist()
+    }
+
+    internal fun startNetwork(
+        context: Context,
+        url: String,
+        name: String,
+        userAgent: String,
+        contentDisposition: String,
+        mimeType: String
+    ): Long {
+        init(context)
+        val task = WebDownloadTask(
+            id = seq.incrementAndGet(),
+            name = sanitizeFilename(name),
+            url = url,
+            userAgent = userAgent,
+            contentDisposition = contentDisposition,
+            mimeType = mimeType,
+            destination = WebSettingsStore(app).downloadDirectory
+        )
+        upsert(task)
+        launchNetwork(task)
+        return task.id
+    }
+
+    fun beginBlob(
+        context: Context,
+        name: String,
+        url: String,
+        mimeType: String,
+        total: Long,
+        destination: String
+    ): Long {
+        init(context)
         val id = seq.incrementAndGet()
-        _tasks.update { it + WebDownloadTask(id = id, name = name, total = total) }
+        upsert(
+            WebDownloadTask(
+                id = id,
+                name = sanitizeFilename(name),
+                total = total,
+                url = url,
+                mimeType = mimeType,
+                destination = destination,
+                kind = WebDownloadKind.BLOB
+            )
+        )
         return id
     }
 
     fun progress(id: Long, bytes: Long, total: Long = -1L) {
-        if (id == 0L) return
-        _tasks.update { list ->
-            list.map { t ->
-                if (t.id != id) t
-                else t.copy(bytes = bytes, total = if (total > 0L) total else t.total)
-            }
+        mutateRunning(id, persist = false) { task ->
+            task.copy(bytes = bytes, total = if (total > 0L) total else task.total)
         }
     }
 
-    fun complete(id: Long, path: String) {
-        if (id == 0L) return
-        _tasks.update { list ->
-            list.map { if (it.id == id) it.copy(status = WebDownloadStatus.SUCCESS, path = path) else it }
+    fun fail(id: Long, message: String = "") {
+        mutateRunning(id) {
+            it.copy(status = WebDownloadStatus.FAILED, error = message)
         }
-        removeLater(id)
+        synchronized(lock) {
+            jobs.remove(id)
+            blobCancellers.remove(id)
+        }
     }
 
-    fun fail(id: Long) {
-        if (id == 0L) return
-        _tasks.update { list ->
-            list.map { if (it.id == id) it.copy(status = WebDownloadStatus.FAILED) else it }
+    fun cancel(id: Long) {
+        mutateRunning(id) {
+            it.copy(status = WebDownloadStatus.CANCELLED, error = "")
         }
-        removeLater(id)
+        val (job, blobCancel) = synchronized(lock) {
+            jobs.remove(id) to blobCancellers.remove(id)
+        }
+        job?.cancel(CancellationException("Cancelled by user"))
+        blobCancel?.let { action -> scope.launch { action() } }
     }
 
     fun clear(id: Long) {
-        _tasks.update { list -> list.filterNot { it.id == id } }
+        if (_tasks.value.firstOrNull { it.id == id }?.status == WebDownloadStatus.RUNNING) {
+            cancel(id)
+        }
+        mutate { list -> list.filterNot { it.id == id } }
     }
 
-    private fun removeLater(id: Long) {
-        mainHandler.postDelayed({ clear(id) }, 5_000L)
+    fun clearFinished() {
+        mutate { list -> list.filter { it.status == WebDownloadStatus.RUNNING } }
     }
 
-    /** 轮询系统下载器进度，直到成功/失败。 */
-    fun trackDownloadManager(context: Context, downloadId: Long, taskId: Long) {
-        val app = context.applicationContext
-        scope.launch {
-            while (isActive) {
-                val dm = app.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
-                if (dm == null) {
-                    fail(taskId)
-                    return@launch
-                }
-                var terminal = false
-                try {
-                    dm.query(DownloadManager.Query().setFilterById(downloadId))?.use { c ->
-                        if (!c.moveToFirst()) {
-                            fail(taskId)
-                            terminal = true
-                            return@use
-                        }
-                        val status = c.getInt(
-                            c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
-                        )
-                        val soFar = c.getLong(
-                            c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
-                        )
-                        val total = c.getLong(
-                            c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
-                        )
-                        progress(taskId, soFar, total)
-                        when (status) {
-                            DownloadManager.STATUS_SUCCESSFUL -> {
-                                val uriCol = c.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
-                                complete(
-                                    taskId,
-                                    if (uriCol >= 0) c.getString(uriCol) ?: "" else ""
-                                )
-                                terminal = true
-                            }
-                            DownloadManager.STATUS_FAILED -> {
-                                fail(taskId)
-                                terminal = true
-                            }
-                        }
-                    }
-                } catch (_: Throwable) {
-                    // 查询失败时继续重试，避免瞬时异常直接判定失败
-                }
-                if (terminal) return@launch
-                delay(500L)
+    fun retry(context: Context, id: Long): Boolean {
+        init(context)
+        val task = _tasks.value.firstOrNull { it.id == id } ?: return false
+        if (task.kind != WebDownloadKind.NETWORK ||
+            (task.status != WebDownloadStatus.FAILED && task.status != WebDownloadStatus.CANCELLED)
+        ) return false
+        val restarted = task.copy(
+            status = WebDownloadStatus.RUNNING,
+            bytes = 0L,
+            total = -1L,
+            path = "",
+            error = ""
+        )
+        upsert(restarted)
+        launchNetwork(restarted)
+        return true
+    }
+
+    fun isRunning(id: Long): Boolean =
+        _tasks.value.firstOrNull { it.id == id }?.status == WebDownloadStatus.RUNNING
+
+    fun registerBlobCanceller(id: Long, action: () -> Unit) {
+        synchronized(lock) {
+            if (isRunning(id)) blobCancellers[id] = action else action()
+        }
+    }
+
+    fun commitBlob(context: Context, id: Long, staged: File) {
+        init(context)
+        val task = _tasks.value.firstOrNull { it.id == id }
+        if (task == null || task.status != WebDownloadStatus.RUNNING) {
+            staged.delete()
+            return
+        }
+        synchronized(lock) { blobCancellers.remove(id) }
+        launchJob(id) {
+            try {
+                val path = commitStaged(task, staged)
+                currentCoroutineContext().ensureActive()
+                complete(id, path)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                fail(id, t.message ?: t.javaClass.simpleName)
+            } finally {
+                staged.delete()
             }
         }
     }
+
+    private fun launchNetwork(task: WebDownloadTask) {
+        val cookie = try {
+            CookieManager.getInstance().getCookie(task.url).orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+        launchJob(task.id) {
+            val staged = stagedFile(task.id)
+            try {
+                when {
+                    task.url.startsWith("content://") -> downloadContent(task, staged)
+                    task.url.startsWith("http://") || task.url.startsWith("https://") ->
+                        downloadHttp(task, staged, cookie)
+                    else -> throw IOException("Unsupported download URL")
+                }
+                currentCoroutineContext().ensureActive()
+                val path = commitStaged(task, staged)
+                currentCoroutineContext().ensureActive()
+                complete(task.id, path)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                fail(task.id, t.message ?: t.javaClass.simpleName)
+            } finally {
+                staged.delete()
+            }
+        }
+    }
+
+    private fun launchJob(id: Long, block: suspend () -> Unit) {
+        val job = scope.launch {
+            try {
+                block()
+            } finally {
+                synchronized(lock) { jobs.remove(id) }
+            }
+        }
+        synchronized(lock) {
+            jobs.remove(id)?.cancel()
+            if (isRunning(id)) jobs[id] = job else job.cancel()
+        }
+    }
+
+    private suspend fun downloadHttp(task: WebDownloadTask, staged: File, cookie: String) {
+        val builder = Request.Builder().url(task.url)
+        if (task.userAgent.isNotBlank()) builder.header("User-Agent", task.userAgent)
+        if (cookie.isNotBlank()) builder.header("Cookie", cookie)
+        val call = httpClient.newCall(builder.build())
+        currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
+        call.execute().use { response ->
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            val body = response.body ?: throw IOException("Empty response")
+            val total = body.contentLength()
+            body.byteStream().use { input ->
+                copyToStage(task.id, input, staged, total)
+            }
+        }
+    }
+
+    private suspend fun downloadContent(task: WebDownloadTask, staged: File) {
+        val uri = Uri.parse(task.url)
+        var total = -1L
+        try {
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+                if (it.moveToFirst()) {
+                    val index = it.getColumnIndex(OpenableColumns.SIZE)
+                    if (index >= 0 && !it.isNull(index)) total = it.getLong(index)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        val input = app.contentResolver.openInputStream(uri)
+            ?: throw IOException("Cannot open content URI")
+        input.use { copyToStage(task.id, it, staged, total) }
+    }
+
+    private suspend fun copyToStage(
+        id: Long,
+        input: InputStream,
+        staged: File,
+        total: Long
+    ) {
+        var written = 0L
+        FileOutputStream(staged).buffered().use { output ->
+            val buffer = ByteArray(32 * 1024)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                output.write(buffer, 0, count)
+                written += count
+                progress(id, written, total)
+            }
+        }
+        progress(id, written, if (total > 0L) total else written)
+    }
+
+    private fun stagedFile(id: Long): File {
+        val dir = File(app.cacheDir, "web-downloads").apply { mkdirs() }
+        return File(dir, "$id.part").apply { delete() }
+    }
+
+    internal fun createBlobStage(context: Context, id: Long): File {
+        val dir = File(context.cacheDir, "web-downloads").apply { mkdirs() }
+        return File(dir, "$id.part").apply { delete() }
+    }
+
+    private suspend fun commitStaged(task: WebDownloadTask, staged: File): String = when {
+        task.destination.startsWith("content://") -> commitSaf(task, staged)
+        task.destination.isNotBlank() -> commitVfs(task.destination, task, staged)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> commitMediaStore(task, staged)
+        else -> {
+            val public = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            val dir = if (public != null && (public.exists() || public.mkdirs()) && public.canWrite()) {
+                public
+            } else {
+                app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                    ?: File(app.filesDir, Environment.DIRECTORY_DOWNLOADS)
+            }
+            commitVfs(dir.absolutePath, task, staged)
+        }
+    }
+
+    private suspend fun commitMediaStore(task: WebDownloadTask, staged: File): String {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, task.name)
+            put(
+                MediaStore.MediaColumns.MIME_TYPE,
+                task.mimeType.ifBlank { "application/octet-stream" }
+            )
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = app.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("Cannot create download")
+        try {
+            LocalFileMaterializer.writeFile(app, staged, uri.toString())
+            currentCoroutineContext().ensureActive()
+            app.contentResolver.update(
+                uri,
+                ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                null,
+                null
+            )
+            return uri.toString()
+        } catch (t: Throwable) {
+            app.contentResolver.delete(uri, null, null)
+            throw t
+        }
+    }
+
+    private suspend fun commitSaf(task: WebDownloadTask, staged: File): String {
+        val tree = DocumentFile.fromTreeUri(app, Uri.parse(task.destination))
+            ?: throw IOException("Cannot open selected directory")
+        if (!tree.canWrite()) throw IOException("Selected directory is not writable")
+        val name = uniqueSafName(tree, task.name)
+        val target = tree.createFile(
+            task.mimeType.ifBlank { "application/octet-stream" }, name
+        ) ?: throw IOException("Cannot create destination file")
+        try {
+            LocalFileMaterializer.writeFile(app, staged, target.uri.toString())
+            currentCoroutineContext().ensureActive()
+            return target.uri.toString()
+        } catch (t: Throwable) {
+            target.delete()
+            throw t
+        }
+    }
+
+    private suspend fun commitVfs(directory: String, task: WebDownloadTask, staged: File): String {
+        val engine = EngineSelector.select(directory)
+        engine.mkdirs(directory)
+        var target = joinPath(directory, task.name)
+        var index = 1
+        while (engine.exists(target)) {
+            target = joinPath(directory, numberedName(task.name, index++))
+        }
+        try {
+            LocalFileMaterializer.writeFile(app, staged, target)
+            currentCoroutineContext().ensureActive()
+            return target
+        } catch (t: Throwable) {
+            engine.delete(target, recursive = false)
+            throw t
+        }
+    }
+
+    private fun uniqueSafName(tree: DocumentFile, name: String): String {
+        if (tree.findFile(name) == null) return name
+        var index = 1
+        while (true) {
+            val candidate = numberedName(name, index++)
+            if (tree.findFile(candidate) == null) return candidate
+        }
+    }
+
+    private fun complete(id: Long, path: String) {
+        mutateRunning(id) {
+            it.copy(status = WebDownloadStatus.SUCCESS, path = path, error = "")
+        }
+        if (_tasks.value.none { it.id == id && it.status == WebDownloadStatus.SUCCESS }) return
+        mainHandler.post {
+            if (::app.isInitialized) {
+                Toast.makeText(
+                    app,
+                    app.getString(R.string.web_download_saved, path),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun upsert(task: WebDownloadTask) {
+        mutate { list -> list.filterNot { it.id == task.id } + task }
+    }
+
+    private fun mutateRunning(
+        id: Long,
+        persist: Boolean = true,
+        transform: (WebDownloadTask) -> WebDownloadTask
+    ) {
+        mutate(if (persist) Unit else null) { list ->
+            list.map { if (it.id == id && it.status == WebDownloadStatus.RUNNING) transform(it) else it }
+        }
+    }
+
+    private fun mutate(transform: (List<WebDownloadTask>) -> List<WebDownloadTask>) {
+        mutate(Unit, transform)
+    }
+
+    private fun mutate(
+        persistMarker: Unit?,
+        transform: (List<WebDownloadTask>) -> List<WebDownloadTask>
+    ) {
+        synchronized(lock) {
+            _tasks.value = transform(_tasks.value).takeLast(MAX_TASKS)
+        }
+        if (persistMarker != null) persist()
+    }
+
+    private fun persist() {
+        if (!::app.isInitialized) return
+        val snapshot = synchronized(lock) { _tasks.value }
+        val array = JSONArray()
+        snapshot.forEach { task ->
+            array.put(JSONObject().apply {
+                put("id", task.id)
+                put("name", task.name)
+                put("bytes", task.bytes)
+                put("total", task.total)
+                put("status", task.status.name)
+                put("path", task.path)
+                put("url", task.url)
+                put("userAgent", task.userAgent)
+                put("contentDisposition", task.contentDisposition)
+                put("mimeType", task.mimeType)
+                put("destination", task.destination)
+                put("kind", task.kind.name)
+                put("error", task.error)
+                put("createdAt", task.createdAt)
+            })
+        }
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_TASKS, array.toString()).apply()
+    }
+
+    private const val PREFS = "web_viewer_downloads"
+    private const val KEY_TASKS = "tasks"
+    private const val MAX_TASKS = 200
 }
 
-/**
- * 网页下载桥。
- *
- * WebView 的 DownloadListener 拿不到 blob:/data: 链接的真实内容（页面用
- * `URL.createObjectURL` + `<a download>` 生成文件时非常常见），因此注入
- * [WebDownloads.HOOK_JS] 截获这类点击，分块把内容经 JS 接口写入下载目录。
- *
- * JS 侧按块读取（默认 3MB），避免一次性 base64 大文件导致内存暴涨。
- */
+/** blob/data 的 JS 分块桥；先写缓存，结束后按任务目标提交到 SAF 或 VFS。 */
 class WebDownloadBridge(private val context: Context) {
-
     private val lock = Any()
-    private var output: OutputStream? = null
-    private var mediaUri: Uri? = null
-    private var file: File? = null
-    private var displayName: String = ""
-    private var failed = false
+    private var output: java.io.OutputStream? = null
+    private var stage: File? = null
     private var taskId = 0L
     private var written = 0L
     private var totalBytes = -1L
+    private var failed = false
 
     @JavascriptInterface
     fun start(name: String, mime: String, size: Double): Boolean = synchronized(lock) {
-        cleanup(delete = true)
+        val previous = taskId
+        cleanupLocked()
+        if (previous != 0L) WebDownloadCenter.cancel(previous)
         failed = false
-        displayName = sanitize(name)
         written = 0L
         totalBytes = if (size > 0) size.toLong() else -1L
-        taskId = WebDownloadCenter.begin(displayName, totalBytes)
+        val id = WebDownloadCenter.beginBlob(
+            context = context,
+            name = name,
+            url = "blob:",
+            mimeType = mime,
+            total = totalBytes,
+            destination = WebSettingsStore(context).downloadDirectory
+        )
+        taskId = id
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, displayName)
-                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE,
-                        mime.ifBlank { "application/octet-stream" })
-                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
-                        Environment.DIRECTORY_DOWNLOADS)
-                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
-                }
-                val uri = context.contentResolver
-                    .insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: throw IllegalStateException("insert failed")
-                mediaUri = uri
-                output = context.contentResolver.openOutputStream(uri)
-            } else {
-                var dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                if (dir == null || !(dir.exists() || dir.mkdirs()) || !dir.canWrite()) {
-                    dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                }
-                if (dir == null) dir = context.filesDir
-                val target = File(dir, uniqueName(dir, displayName))
-                file = target
-                output = FileOutputStream(target)
-            }
-            output != null
-        } catch (_: Throwable) {
-            cleanup(delete = true)
+            val target = WebDownloadCenter.createBlobStage(context, id)
+            stage = target
+            output = FileOutputStream(target).buffered()
+            WebDownloadCenter.registerBlobCanceller(id) { cancelFromCenter(id) }
+            true
+        } catch (t: Throwable) {
+            cleanupLocked()
+            WebDownloadCenter.fail(id, t.message ?: t.javaClass.simpleName)
             false
         }
     }
 
     @JavascriptInterface
+    fun reportError(name: String, message: String) {
+        val id = WebDownloadCenter.beginBlob(
+            context = context,
+            name = name,
+            url = "blob:",
+            mimeType = "",
+            total = -1L,
+            destination = WebSettingsStore(context).downloadDirectory
+        )
+        WebDownloadCenter.fail(id, message.ifBlank { "Blob request failed" })
+    }
+
+    @JavascriptInterface
     fun append(base64: String): Boolean = synchronized(lock) {
         val out = output ?: return false
+        val id = taskId
+        if (!WebDownloadCenter.isRunning(id)) return false
         try {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
             out.write(bytes)
             written += bytes.size
-            WebDownloadCenter.progress(taskId, written, totalBytes)
+            WebDownloadCenter.progress(id, written, totalBytes)
             true
         } catch (_: Throwable) {
             failed = true
@@ -227,113 +600,57 @@ class WebDownloadBridge(private val context: Context) {
 
     @JavascriptInterface
     fun finish(): String = synchronized(lock) {
-        val out = output
-        output = null
+        val id = taskId
+        val staged = stage
         try {
-            out?.flush()
-            out?.close()
+            output?.flush()
+            output?.close()
         } catch (_: Throwable) {
             failed = true
         }
-        if (failed) {
-            cleanup(delete = true)
+        output = null
+        stage = null
+        taskId = 0L
+        if (failed || staged == null || id == 0L || !WebDownloadCenter.isRunning(id)) {
+            staged?.delete()
+            if (id != 0L) WebDownloadCenter.fail(id, "Blob transfer failed")
             return@synchronized ""
         }
-
-        val uri = mediaUri
-        if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                context.contentResolver.update(
-                    uri,
-                    ContentValues().apply {
-                        put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
-                    },
-                    null, null
-                )
-            } catch (_: Throwable) {
-            }
-        }
-
-        val path = when {
-            uri != null -> "${Environment.DIRECTORY_DOWNLOADS}/$displayName"
-            file != null -> file!!.absolutePath
-            else -> displayName
-        }
-        mediaUri = null
-        file = null
-        val finishedTask = taskId
-        taskId = 0L
-        WebDownloadCenter.complete(finishedTask, path)
-        Handler(Looper.getMainLooper()).post {
-            Toast.makeText(
-                context,
-                context.getString(R.string.web_download_saved, path),
-                Toast.LENGTH_LONG
-            ).show()
-        }
-        path
+        WebDownloadCenter.commitBlob(context, id, staged)
+        id.toString()
     }
 
     @JavascriptInterface
     fun abort() {
-        synchronized(lock) { cleanup(delete = true) }
+        val id: Long
+        synchronized(lock) {
+            id = taskId
+            cleanupLocked()
+        }
+        if (id != 0L) WebDownloadCenter.fail(id, "Blob transfer aborted")
     }
 
-    private fun cleanup(delete: Boolean) {
+    private fun cancelFromCenter(id: Long) {
+        synchronized(lock) {
+            if (taskId == id) cleanupLocked()
+        }
+    }
+
+    private fun cleanupLocked() {
         try {
             output?.close()
         } catch (_: Throwable) {
         }
         output = null
-
-        val uri = mediaUri
-        mediaUri = null
-        if (delete && uri != null) {
-            try {
-                context.contentResolver.delete(uri, null, null)
-            } catch (_: Throwable) {
-            }
-        }
-
-        val f = file
-        file = null
-        if (delete && f != null) {
-            try {
-                f.delete()
-            } catch (_: Throwable) {
-            }
-        }
-        val interrupted = taskId
+        stage?.delete()
+        stage = null
         taskId = 0L
-        if (delete && interrupted != 0L) WebDownloadCenter.fail(interrupted)
         failed = false
-    }
-
-    private fun sanitize(name: String): String =
-        name.substringAfterLast('/').substringAfterLast('\\').trim().ifBlank { "download" }
-
-    private fun uniqueName(dir: File, name: String): String {
-        var candidate = File(dir, name)
-        if (!candidate.exists()) return name
-        val base = name.substringBeforeLast('.')
-        val ext = name.substringAfterLast('.', "")
-        var i = 1
-        while (candidate.exists()) {
-            val n = if (ext.isNotEmpty()) "$base ($i).$ext" else "$base ($i)"
-            candidate = File(dir, n)
-            i++
-        }
-        return candidate.name
     }
 }
 
-/** 普通 http(s) 下载（交给系统下载器）与 blob 下载注入脚本。 */
+/** 普通 http(s)/content 下载入口与 blob/data 页面钩子。 */
 object WebDownloads {
-
-    /**
-     * 注入到页面的下载钩子：拦截 `<a download href="blob:/data:">` 的点击，
-     * 分块读取后交给 [WebDownloadBridge] 保存。
-     */
     val HOOK_JS: String = """
         (function(){
           if(window.__ffDownloadHook)return;
@@ -365,7 +682,9 @@ object WebDownloads {
             if(!window.FreeFileDownload)return;
             fetch(href).then(function(r){return r.blob();}).then(function(b){
               saveBlob(b,name||'download');
-            }).catch(function(){});
+            }).catch(function(e){
+              FreeFileDownload.reportError(name||'download',String((e&&e.message)||e||'Blob request failed'));
+            });
           };
           document.addEventListener('click',function(e){
             if(!window.FreeFileDownload)return;
@@ -382,12 +701,13 @@ object WebDownloads {
             var name=el.getAttribute('download')||'download';
             fetch(href).then(function(r){return r.blob();}).then(function(b){
               saveBlob(b,name);
-            }).catch(function(){});
+            }).catch(function(e){
+              FreeFileDownload.reportError(name||'download',String((e&&e.message)||e||'Blob request failed'));
+            });
           },true);
         })();
     """.trimIndent()
 
-    /** 用系统下载器下载 http(s)/content 链接；返回进度中心任务 id，失败返回 -1。 */
     fun enqueue(
         context: Context,
         url: String,
@@ -395,47 +715,23 @@ object WebDownloads {
         contentDisposition: String,
         mimeType: String
     ): Long {
-        if (!(url.startsWith("http://") || url.startsWith("https://") ||
-                url.startsWith("content://"))
-        ) return -1L
-
-        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
-            ?: return -1L
-        val name = URLUtil.guessFileName(url, contentDisposition, mimeType)
-
-        fun build(publicDir: Boolean): DownloadManager.Request =
-            DownloadManager.Request(Uri.parse(url)).apply {
-                if (mimeType.isNotBlank()) setMimeType(mimeType)
-                if (userAgent.isNotBlank()) addRequestHeader("User-Agent", userAgent)
-                CookieManager.getInstance().getCookie(url)
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { addRequestHeader("Cookie", it) }
-                setTitle(name)
-                setNotificationVisibility(
-                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
-                )
-                setAllowedOverMetered(true)
-                setAllowedOverRoaming(true)
-                if (publicDir) {
-                    setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-                } else {
-                    setDestinationInExternalFilesDir(
-                        context, Environment.DIRECTORY_DOWNLOADS, name
-                    )
-                }
-            }
-
-        val downloadId = try {
-            manager.enqueue(build(true))
-        } catch (_: Throwable) {
-            try {
-                manager.enqueue(build(false))
-            } catch (_: Throwable) {
-                return -1L
-            }
+        if (!(url.startsWith("http://") || url.startsWith("https://") || url.startsWith("content://"))) {
+            return -1L
         }
-        val taskId = WebDownloadCenter.begin(name)
-        WebDownloadCenter.trackDownloadManager(context, downloadId, taskId)
-        return taskId
+        val name = URLUtil.guessFileName(url, contentDisposition, mimeType)
+        return WebDownloadCenter.startNetwork(
+            context, url, name, userAgent, contentDisposition, mimeType
+        )
     }
+}
+
+private fun sanitizeFilename(name: String): String =
+    name.substringAfterLast('/').substringAfterLast('\\')
+        .replace(Regex("[\\p{Cntrl}]"), "_")
+        .trim().ifBlank { "download" }
+
+private fun numberedName(name: String, index: Int): String {
+    val base = name.substringBeforeLast('.')
+    val extension = name.substringAfterLast('.', "")
+    return if (extension.isNotEmpty()) "$base ($index).$extension" else "$base ($index)"
 }

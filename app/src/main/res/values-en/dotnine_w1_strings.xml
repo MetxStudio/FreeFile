@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dotnine_w1_batch">Batch convert/export</string>
+    <string name="dotnine_w1_batch_title">Batch Convert / Export</string>
+    <string name="dotnine_w1_batch_sources">%1$d images selected</string>
+    <string name="dotnine_w1_batch_reselect">Reselect images</string>
+    <string name="dotnine_w1_batch_running">Converting in background: %1$d/%2$d</string>
+    <string name="dotnine_w1_batch_done">Finished: %1$d succeeded, %2$d failed</string>
+    <string name="dotnine_w1_batch_no_sources">Select PNG images first</string>
+    <string name="dotnine_w1_batch_failed">Batch conversion failed</string>
+    <string name="dotnine_w1_batch_choose_destination">Choose folder and export</string>
+    <string name="dotnine_w1_batch_destination_hint">Existing names are avoided. Failed partial outputs are removed and source images are never overwritten.</string>
+    <string name="dotnine_w1_convert">Convert to .9.png</string>
+    <string name="dotnine_w1_grid">Grid</string>
+    <string name="dotnine_w1_rulers">Rulers</string>
+    <string name="dotnine_w1_guide_input">Coordinates</string>
+    <string name="dotnine_w1_guide_input_title">Guide pixel range</string>
+    <string name="dotnine_w1_guide_start">Start pixel (zero-based)</string>
+    <string name="dotnine_w1_guide_end">End pixel (exclusive)</string>
+    <string name="dotnine_w1_guide_range_length">Current edge length: %1$d px</string>
+    <string name="dotnine_w1_guide_range_hint">Applying replaces this edge with one range. The end coordinate is excluded.</string>
+    <string name="dotnine_w1_guide_invalid">Invalid range: 0 ≤ start &lt; end ≤ edge length is required</string>
+    <string name="dotnine_w1_edge_top">Top · Stretch</string>
+    <string name="dotnine_w1_edge_bottom">Bottom · Content</string>
+    <string name="dotnine_w1_edge_left">Left · Stretch</string>
+    <string name="dotnine_w1_edge_right">Right · Content</string>
+    <string name="dotnine_w1_density_scale">%1$s: visual size ×%2$s</string>
+</resources>
