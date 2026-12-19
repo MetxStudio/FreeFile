@@ -84,6 +84,15 @@
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
             android:theme="@style/Theme.FreeFile" />
 
+        <!-- 非 APK 工具统一宿主：按 tool_id 路由到具体工具页面 -->
+        <activity
+            android:name=".tools.host.ToolHostActivity"
+            android:exported="false"
+            android:label="工具"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:taskAffinity="${applicationId}.tools"
+            android:theme="@style/Theme.FreeFile" />
+
         <!-- 终端：独立任务栈，taskAffinity 与主界面隔离 -->
         <activity
             android:name=".ui.TerminalActivity"

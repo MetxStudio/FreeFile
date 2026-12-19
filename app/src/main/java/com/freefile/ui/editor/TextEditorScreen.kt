@@ -8,6 +8,7 @@ import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -103,6 +104,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.charset.Charset
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 文本编辑器界面。
@@ -187,6 +191,7 @@ fun TextEditorScreen(
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showPreview by remember { mutableStateOf(false) }
     var moreExpanded by remember { mutableStateOf(false) }
+    var showEditTools by remember { mutableStateOf(false) }
 
     LaunchedEffect(activeTab?.id) {
         if (activeTab?.isMarkdown != true) showPreview = false
@@ -227,6 +232,79 @@ fun TextEditorScreen(
 
     fun requestClose(tab: EditorTab) {
         if (tab.modified && !tab.readOnly) tabToClose = tab else session.closeTab(tab)
+    }
+
+    fun notify(message: String) {
+        uiScope.launch { snackbar.showSnackbar(message) }
+    }
+
+    // 编辑工具：行操作与文本转换统一在这里分发，便于复用快捷键与工具栏
+    fun runAction(action: EditorAction) {
+        val editor = session.activeEditor ?: return
+        val tab = activeTab ?: return
+        val hasSelection = tab.selectionChars > 0
+        when (action) {
+            EditorAction.Cut -> TextEditorActions.cut(editor)
+            EditorAction.Copy -> TextEditorActions.copy(editor)
+            EditorAction.Paste -> TextEditorActions.paste(editor)
+            EditorAction.SelectAll -> TextEditorActions.selectAll(editor)
+            EditorAction.DeleteSelection -> TextEditorActions.deleteSelection(editor)
+            EditorAction.DuplicateLine -> TextEditorActions.duplicateLines(editor)
+            EditorAction.DeleteLine -> TextEditorActions.deleteLines(editor)
+            EditorAction.MoveUp -> TextEditorActions.moveLinesUp(editor)
+            EditorAction.MoveDown -> TextEditorActions.moveLinesDown(editor)
+            EditorAction.Indent -> TextEditorActions.indentLines(
+                editor, settings.tabWidth, settings.useTabs, outdent = false
+            )
+            EditorAction.Outdent -> TextEditorActions.indentLines(
+                editor, settings.tabWidth, settings.useTabs, outdent = true
+            )
+            EditorAction.JoinLines -> TextEditorActions.joinLines(editor)
+            EditorAction.ToggleComment -> {
+                val prefix = lineCommentPrefix(tab.displayName)
+                val block = blockCommentTokens(tab.displayName)
+                when {
+                    prefix != null -> TextEditorActions.toggleLineComment(editor, prefix)
+                    block != null -> TextEditorActions.toggleBlockComment(editor, block.first, block.second)
+                    else -> notify(context.getString(R.string.text_editor_no_comment_syntax))
+                }
+            }
+            EditorAction.Upper, EditorAction.Lower, EditorAction.Title, EditorAction.Invert -> {
+                if (!hasSelection) {
+                    notify(context.getString(R.string.text_editor_need_selection))
+                } else {
+                    val mode = when (action) {
+                        EditorAction.Upper -> CaseMode.UPPER
+                        EditorAction.Lower -> CaseMode.LOWER
+                        EditorAction.Title -> CaseMode.TITLE
+                        else -> CaseMode.INVERT
+                    }
+                    TextEditorActions.transformCase(editor, mode)
+                }
+            }
+            EditorAction.SortAsc -> TextEditorActions.sortLines(editor, descending = false)
+            EditorAction.SortDesc -> TextEditorActions.sortLines(editor, descending = true)
+            EditorAction.Dedupe -> TextEditorActions.dedupeLines(editor)
+            EditorAction.RemoveEmpty -> TextEditorActions.removeEmptyLines(editor)
+            EditorAction.TrimTrailing -> TextEditorActions.trimTrailingWhitespace(editor)
+            EditorAction.TabsToSpaces -> TextEditorActions.convertIndentation(
+                editor, settings.tabWidth, toTabs = false
+            )
+            EditorAction.SpacesToTabs -> TextEditorActions.convertIndentation(
+                editor, settings.tabWidth, toTabs = true
+            )
+            EditorAction.InsertDateTime -> TextEditorActions.insert(
+                editor,
+                SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+            )
+            EditorAction.InsertFileName -> TextEditorActions.insert(editor, tab.displayName)
+            EditorAction.InsertFilePath -> TextEditorActions.insert(
+                editor,
+                (tab.source as? DocumentSource.Local)?.path
+                    ?: (tab.source as? DocumentSource.Saf)?.uri
+                    ?: tab.displayName
+            )
+        }
     }
 
     BackHandler { attemptExit() }
@@ -292,6 +370,12 @@ fun TextEditorScreen(
             }
             ctrl && keyCode == KeyEvent.KEYCODE_G -> {
                 showGoToLine = true; true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_D -> {
+                runAction(EditorAction.DuplicateLine); true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_SLASH -> {
+                runAction(EditorAction.ToggleComment); true
             }
             ctrl && keyCode == KeyEvent.KEYCODE_W -> {
                 activeTab?.let { requestClose(it) }; true
@@ -393,6 +477,13 @@ fun TextEditorScreen(
                             }
                             MenuItem(stringResource(R.string.text_editor_go_to_line)) {
                                 moreExpanded = false; showGoToLine = true
+                            }
+                            HorizontalDivider()
+                            MenuItem(stringResource(R.string.text_editor_edit_tools), enabled = activeTab != null) {
+                                moreExpanded = false; showEditTools = true
+                            }
+                            MenuItem(stringResource(R.string.text_editor_select_all), enabled = activeTab != null) {
+                                moreExpanded = false; runAction(EditorAction.SelectAll)
                             }
                             HorizontalDivider()
                             MenuItem(stringResource(R.string.text_editor_eol, activeTab?.eol?.label ?: "LF")) {
@@ -550,6 +641,18 @@ fun TextEditorScreen(
             }
 
             if (activeTab != null) {
+                EditQuickBar(
+                    editable = !activeTab.readOnly,
+                    canUndo = session.activeEditor?.canUndo() == true,
+                    canRedo = session.activeEditor?.canRedo() == true,
+                    onUndo = { session.activeEditor?.undo() },
+                    onRedo = { session.activeEditor?.redo() },
+                    onCut = { runAction(EditorAction.Cut) },
+                    onCopy = { runAction(EditorAction.Copy) },
+                    onPaste = { runAction(EditorAction.Paste) },
+                    onSelectAll = { runAction(EditorAction.SelectAll) },
+                    onMore = { showEditTools = true }
+                )
                 EditorStatusBar(
                     tab = activeTab,
                     onEncodingClick = { showEncodingDialog = true },
@@ -731,6 +834,24 @@ fun TextEditorScreen(
                 showLanguageDialog = false
             },
             onDismiss = { showLanguageDialog = false }
+        )
+    }
+
+    if (showEditTools && activeTab != null) {
+        EditToolsSheet(
+            tab = activeTab,
+            tabWidth = settings.tabWidth,
+            hasSelection = activeTab.selectionChars > 0,
+            onAction = { action ->
+                runAction(action)
+                if (action == EditorAction.InsertDateTime ||
+                    action == EditorAction.InsertFileName ||
+                    action == EditorAction.InsertFilePath
+                ) {
+                    showEditTools = false
+                }
+            },
+            onDismiss = { showEditTools = false }
         )
     }
 }
@@ -1335,3 +1456,218 @@ private fun encodingOptions(): List<TextEncoding> = listOf(
     TextEncoding("Big5", Charset.forName("Big5"), ByteArray(0)),
     TextEncoding("ISO-8859-1", Charsets.ISO_8859_1, ByteArray(0))
 )
+
+/** 编辑工具中可执行的动作。 */
+private enum class EditorAction {
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+    DeleteSelection,
+    DuplicateLine,
+    DeleteLine,
+    MoveUp,
+    MoveDown,
+    Indent,
+    Outdent,
+    JoinLines,
+    ToggleComment,
+    Upper,
+    Lower,
+    Title,
+    Invert,
+    SortAsc,
+    SortDesc,
+    Dedupe,
+    RemoveEmpty,
+    TrimTrailing,
+    TabsToSpaces,
+    SpacesToTabs,
+    InsertDateTime,
+    InsertFileName,
+    InsertFilePath
+}
+
+/** 编辑器底部的常用操作快捷栏，避免手机上没有硬件键盘时无法编辑。 */
+@Composable
+private fun EditQuickBar(
+    editable: Boolean,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onCut: () -> Unit,
+    onCopy: () -> Unit,
+    onPaste: () -> Unit,
+    onSelectAll: () -> Unit,
+    onMore: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        QuickAction(stringResource(R.string.text_editor_undo), canUndo, onUndo)
+        QuickAction(stringResource(R.string.text_editor_redo), canRedo, onRedo)
+        QuickAction(stringResource(R.string.text_editor_cut), editable, onCut)
+        QuickAction(stringResource(R.string.text_editor_copy), true, onCopy)
+        QuickAction(stringResource(R.string.text_editor_paste), editable, onPaste)
+        QuickAction(stringResource(R.string.text_editor_select_all), true, onSelectAll)
+        QuickAction(stringResource(R.string.text_editor_edit_tools), true, onMore)
+    }
+}
+
+@Composable
+private fun QuickAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+        modifier = Modifier.height(36.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    }
+}
+
+private data class ActionItem(
+    val label: Int,
+    val action: EditorAction,
+    val enabled: Boolean
+)
+
+/** 完整编辑工具面板：基础编辑、行操作、文本转换与插入。 */
+@Composable
+private fun EditToolsSheet(
+    tab: EditorTab,
+    tabWidth: Int,
+    hasSelection: Boolean,
+    onAction: (EditorAction) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val editable = !tab.readOnly
+    val commentable = lineCommentPrefix(tab.displayName) != null ||
+        blockCommentTokens(tab.displayName) != null
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Text(
+                stringResource(R.string.text_editor_edit_tools),
+                style = MaterialTheme.typography.titleMedium
+            )
+            ActionSection(
+                title = stringResource(R.string.text_editor_edit),
+                items = listOf(
+                    ActionItem(R.string.text_editor_cut, EditorAction.Cut, editable),
+                    ActionItem(R.string.text_editor_copy, EditorAction.Copy, true),
+                    ActionItem(R.string.text_editor_paste, EditorAction.Paste, editable),
+                    ActionItem(R.string.text_editor_select_all, EditorAction.SelectAll, true),
+                    ActionItem(R.string.text_editor_delete_selection, EditorAction.DeleteSelection, editable)
+                ),
+                onAction = onAction
+            )
+            ActionSection(
+                title = stringResource(R.string.text_editor_section_lines),
+                items = listOf(
+                    ActionItem(R.string.text_editor_duplicate_line, EditorAction.DuplicateLine, editable),
+                    ActionItem(R.string.text_editor_delete_line, EditorAction.DeleteLine, editable),
+                    ActionItem(R.string.text_editor_move_line_up, EditorAction.MoveUp, editable),
+                    ActionItem(R.string.text_editor_move_line_down, EditorAction.MoveDown, editable),
+                    ActionItem(R.string.text_editor_indent, EditorAction.Indent, editable),
+                    ActionItem(R.string.text_editor_outdent, EditorAction.Outdent, editable),
+                    ActionItem(R.string.text_editor_toggle_comment, EditorAction.ToggleComment, editable && commentable),
+                    ActionItem(R.string.text_editor_join_lines, EditorAction.JoinLines, editable)
+                ),
+                onAction = onAction
+            )
+            ActionSection(
+                title = stringResource(R.string.text_editor_section_transform),
+                items = listOf(
+                    ActionItem(R.string.text_editor_uppercase, EditorAction.Upper, editable && hasSelection),
+                    ActionItem(R.string.text_editor_lowercase, EditorAction.Lower, editable && hasSelection),
+                    ActionItem(R.string.text_editor_title_case, EditorAction.Title, editable && hasSelection),
+                    ActionItem(R.string.text_editor_invert_case, EditorAction.Invert, editable && hasSelection),
+                    ActionItem(R.string.text_editor_sort_asc, EditorAction.SortAsc, editable),
+                    ActionItem(R.string.text_editor_sort_desc, EditorAction.SortDesc, editable),
+                    ActionItem(R.string.text_editor_dedupe, EditorAction.Dedupe, editable),
+                    ActionItem(R.string.text_editor_remove_empty, EditorAction.RemoveEmpty, editable),
+                    ActionItem(R.string.text_editor_trim_trailing, EditorAction.TrimTrailing, editable),
+                    ActionItem(R.string.text_editor_tabs_to_spaces, EditorAction.TabsToSpaces, editable),
+                    ActionItem(R.string.text_editor_spaces_to_tabs, EditorAction.SpacesToTabs, editable)
+                ),
+                onAction = onAction
+            )
+            ActionSection(
+                title = stringResource(R.string.text_editor_section_insert),
+                items = listOf(
+                    ActionItem(R.string.text_editor_insert_datetime, EditorAction.InsertDateTime, editable),
+                    ActionItem(R.string.text_editor_insert_file_name, EditorAction.InsertFileName, editable),
+                    ActionItem(R.string.text_editor_insert_file_path, EditorAction.InsertFilePath, editable)
+                ),
+                onAction = onAction
+            )
+            Text(
+                text = stringResource(R.string.text_editor_settings_tab_width, tabWidth),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+            if (tab.readOnly) {
+                Text(
+                    text = stringResource(R.string.text_editor_read_only),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionSection(
+    title: String,
+    items: List<ActionItem>,
+    onAction: (EditorAction) -> Unit
+) {
+    Column(Modifier.padding(top = 14.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+        items.chunked(3).forEach { rowItems ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rowItems.forEach { item ->
+                    OutlinedButton(
+                        onClick = { onAction(item.action) },
+                        enabled = item.enabled,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = stringResource(item.label),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                repeat(3 - rowItems.size) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}

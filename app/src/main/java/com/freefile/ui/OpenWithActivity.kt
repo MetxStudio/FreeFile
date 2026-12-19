@@ -31,6 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.DataObject
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
@@ -38,10 +40,15 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.QrCode
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Slideshow
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -76,6 +83,7 @@ import com.freefile.R
 import com.freefile.operations.FileChangeBus
 import com.freefile.operations.TransferManager
 import com.freefile.security.FileCrypto
+import com.freefile.tools.host.ToolHostActivity
 import com.freefile.tools.unzip.CompressionEngine
 import com.freefile.tools.richeditor.RichEditorActivity
 import com.freefile.tools.virtualbox.MainActivity as VirtualBoxMainActivity
@@ -403,6 +411,19 @@ class OpenWithActivity : AppCompatActivity() {
             finish()
         }
 
+        // 非 APK 工具统一宿主：按 tool_id 打开对应工具页，并把当前文件带过去
+        fun launchTool(toolId: String) {
+            startActivity(
+                Intent(this, ToolHostActivity::class.java)
+                    .putExtra(ToolHostActivity.EXTRA_TOOL_ID, toolId)
+                    .putStringArrayListExtra(
+                        ToolHostActivity.EXTRA_FILE_PATHS,
+                        ArrayList(files.map { it.path })
+                    )
+            )
+            finish()
+        }
+
         // 压缩：直接入队 TransferManager，完成后 finish 回主页看进度卡
         fun doCompress(destination: String, format: CompressionEngine.Format,
                        level: CompressionEngine.Level, splitMb: Long) {
@@ -645,6 +666,7 @@ class OpenWithActivity : AppCompatActivity() {
                     onDocxViewer = { launchDocxViewer() },
                     onBuiltinTextEditor = { launchBuiltinTextEditor() },
                     onDotNineEditor = { launchDotNineEditor() },
+                    onOpenTool = { toolId -> launchTool(toolId) },
                     onCompressConfirmed = { dest, fmt, lvl, split -> doCompress(dest, fmt, lvl, split) },
                     onExtractConfirmed = { dir -> doExtract(dir) },
                     cryptoState = cryptoState,
@@ -700,6 +722,7 @@ private fun OpenWithScreen(
     onDocxViewer: () -> Unit,
     onBuiltinTextEditor: () -> Unit,
     onDotNineEditor: () -> Unit,
+    onOpenTool: (toolId: String) -> Unit,
     onCompressConfirmed: (destination: String, format: CompressionEngine.Format,
         level: CompressionEngine.Level, splitMb: Long) -> Unit,
     onExtractConfirmed: (targetDir: String) -> Unit,
@@ -709,6 +732,20 @@ private fun OpenWithScreen(
 ) {
     var pending by remember { mutableStateOf(PendingDialog.None) }
     val navBlue = Color(0xFF1976D2)
+    // 当前文件类型判断：用于启用对应的查看/编辑工具
+    val singleFile = files.size == 1 && !entry.isDirectory
+    val extension = entry.name.substringAfterLast('.', "").lowercase()
+    val isMarkdownFile = singleFile && (extension == "md" || extension == "markdown")
+    val isJsonFile = singleFile && extension == "json"
+    val isXmlFile = singleFile && extension == "xml"
+    val isSvgFile = singleFile && extension == "svg"
+    val isFontFile = singleFile && extension in setOf("ttf", "otf", "ttc")
+    val isOfdFile = singleFile && extension == "ofd"
+    val isOfficeFile = singleFile && extension in setOf("docx", "docm", "xlsx", "xlsm", "pptx", "pptm")
+    val isDatabaseFile = singleFile && extension in setOf("db", "sqlite", "sqlite3")
+    val multiFiles = files.size >= 2 && files.none { it.isDirectory }
+    val multiDirs = files.count { it.isDirectory } >= 2
+    val anyDir = files.any { it.isDirectory }
 
     Scaffold(
         topBar = {
@@ -819,6 +856,93 @@ private fun OpenWithScreen(
                     OpenWithItem(icon = Icons.Rounded.Language,
                         title = stringResource(R.string.open_with_web_viewer),
                         enabled = isHtml, onClick = onWebViewer)
+                }
+                // ===== 非 APK 工具入口（查看 / 编辑域） =====
+                item {
+                    OpenWithItem(icon = Icons.Rounded.PictureAsPdf,
+                        title = "PDF 工具（合并 / 分割 / 加密）",
+                        enabled = isPdf, onClick = { onOpenTool("pdf_tools") })
+                }
+                item {
+                    OpenWithItem(icon = Icons.Rounded.Description,
+                        title = "Markdown 预览",
+                        enabled = isMarkdownFile, onClick = { onOpenTool("markdown_viewer") })
+                }
+                item {
+                    OpenWithItem(icon = Icons.Rounded.DataObject,
+                        title = "JSON 工具",
+                        enabled = isJsonFile, onClick = { onOpenTool("json_tool") })
+                }
+                item {
+                    OpenWithItem(icon = Icons.Rounded.Code,
+                        title = "XML 格式化",
+                        enabled = isXmlFile, onClick = { onOpenTool("xml_format") })
+                }
+                item {
+                    OpenWithItem(icon = Icons.Rounded.Image,
+                        title = "SVG ↔ VectorDrawable",
+                        enabled = isSvgFile, onClick = { onOpenTool("svg_convert") })
+                }
+                item {
+                    OpenWithItem(icon = Icons.Rounded.TextFields,
+                        title = "字体预览",
+                        enabled = isFontFile, onClick = { onOpenTool("font_preview") })
+                }
+                item {
+                    OpenWithItem(icon = Icons.Rounded.Memory,
+                        title = "Hex 编辑器",
+                        enabled = singleFile, onClick = { onOpenTool("hex_editor") })
+                }
+                item {
+                    OpenWithItem(icon = Icons.Rounded.Storage,
+                        title = "数据库编辑器",
+                        enabled = isDatabaseFile, onClick = { onOpenTool("db_editor") })
+                }
+                item {
+                    OpenWithItem(icon = Icons.Rounded.Description,
+                        title = "OFD 预览",
+                        enabled = isOfdFile, onClick = { onOpenTool("ofd_viewer") })
+                }
+                item {
+                    OpenWithItem(icon = Icons.Rounded.Slideshow,
+                        title = "Office 预览（docx / xlsx / pptx）",
+                        enabled = isOfficeFile, onClick = { onOpenTool("office_viewer") })
+                }
+                item {
+                    OpenWithItem(icon = Icons.Rounded.Code,
+                        title = "文本对比",
+                        enabled = multiFiles, onClick = { onOpenTool("text_compare") })
+                }
+                item {
+                    OpenWithItem(icon = Icons.Rounded.Memory,
+                        title = "Hex 对比",
+                        enabled = files.size == 2 && files.none { it.isDirectory },
+                        onClick = { onOpenTool("hex_compare") })
+                }
+                item {
+                    OpenWithItem(icon = Icons.Rounded.Folder,
+                        title = "文件夹对比",
+                        enabled = multiDirs, onClick = { onOpenTool("folder_compare") })
+                }
+                item {
+                    OpenWithItem(icon = Icons.Rounded.TextFields,
+                        title = "文件夹编码转码（GBK ↔ UTF-8）",
+                        enabled = anyDir, onClick = { onOpenTool("encoding_tool") })
+                }
+                item {
+                    OpenWithItem(icon = Icons.Rounded.Description,
+                        title = "文本批量合并",
+                        enabled = multiFiles, onClick = { onOpenTool("text_merge") })
+                }
+                item {
+                    OpenWithItem(icon = Icons.Rounded.Code,
+                        title = "字符串转换工具箱",
+                        enabled = true, onClick = { onOpenTool("string_tool") })
+                }
+                item {
+                    OpenWithItem(icon = Icons.Rounded.QrCode,
+                        title = "二维码 / 条码工具",
+                        enabled = true, onClick = { onOpenTool("qr_tool") })
                 }
                 // DOCX 查看器（已隐藏，后期再开放）
                 // item {

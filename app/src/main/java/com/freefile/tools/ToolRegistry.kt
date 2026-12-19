@@ -17,6 +17,8 @@ import com.freefile.R
 import com.freefile.data.externaltools.ExternalToolsStore
 import com.freefile.tools.ai.AgentActivity
 import com.freefile.tools.ai.AgentConstants
+import com.freefile.tools.host.ToolCatalog
+import com.freefile.tools.host.ToolHostActivity
 import com.freefile.tools.pdfviewer.PdfViewerActivity
 import com.freefile.tools.web.WebViewerActivity
 import com.freefile.ui.ScriptActivity
@@ -64,8 +66,10 @@ data class ToolRegistration(
 
 private data class BuiltInTool(
     val id: String,
-    @StringRes val nameRes: Int,
-    @StringRes val descriptionRes: Int,
+    @StringRes val nameRes: Int = 0,
+    @StringRes val descriptionRes: Int = 0,
+    val nameText: String? = null,
+    val descriptionText: String? = null,
     val group: ToolGroup,
     val icon: ImageVector,
     val requiresFile: Boolean = false,
@@ -90,8 +94,8 @@ object ToolRegistry {
             }
             ToolRegistration(
                 id = "builtin:${tool.id}",
-                name = context.getString(tool.nameRes),
-                description = context.getString(tool.descriptionRes),
+                name = tool.nameText ?: context.getString(tool.nameRes),
+                description = tool.descriptionText ?: context.getString(tool.descriptionRes),
                 group = tool.group,
                 icon = tool.icon,
                 available = reason == null,
@@ -212,7 +216,23 @@ object ToolRegistry {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         )
-    )
+    ) + ToolCatalog.all.map { definition ->
+        BuiltInTool(
+            id = definition.id,
+            nameText = definition.name,
+            descriptionText = definition.description,
+            group = definition.group,
+            icon = definition.icon,
+            acceptsFiles = definition.acceptsFiles,
+            attachPendingFiles = true,
+            intent = { context, paths ->
+                Intent(context, ToolHostActivity::class.java)
+                    .putExtra(ToolHostActivity.EXTRA_TOOL_ID, definition.id)
+                    .putStringArrayListExtra(ToolHostActivity.EXTRA_FILE_PATHS, ArrayList(paths))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+    }
 
     private fun readExternalTools(context: Context): List<ToolInfo> {
         val json = context.assets.open("apk/index.json").use {

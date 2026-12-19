@@ -1213,4 +1213,42 @@
     <string name="text_editor_status_lines">%1$d 行</string>
     <string name="text_editor_open_failed">打开失败：%1$s</string>
     <string name="text_editor_draft_restored">已恢复“%1$s”的未保存草稿</string>
+
+    <!-- 编辑工具栏 -->
+    <string name="text_editor_edit_tools">编辑工具</string>
+    <string name="text_editor_edit">编辑</string>
+    <string name="text_editor_cut">剪切</string>
+    <string name="text_editor_copy">复制</string>
+    <string name="text_editor_paste">粘贴</string>
+    <string name="text_editor_select_all">全选</string>
+    <string name="text_editor_delete_selection">删除所选</string>
+    <string name="text_editor_section_lines">行操作</string>
+    <string name="text_editor_duplicate_line">复制行</string>
+    <string name="text_editor_delete_line">删除行</string>
+    <string name="text_editor_move_line_up">上移行</string>
+    <string name="text_editor_move_line_down">下移行</string>
+    <string name="text_editor_indent">增加缩进</string>
+    <string name="text_editor_outdent">减少缩进</string>
+    <string name="text_editor_toggle_comment">注释/取消注释</string>
+    <string name="text_editor_join_lines">合并行</string>
+    <string name="text_editor_section_transform">文本转换</string>
+    <string name="text_editor_uppercase">转为大写</string>
+    <string name="text_editor_lowercase">转为小写</string>
+    <string name="text_editor_title_case">首字母大写</string>
+    <string name="text_editor_invert_case">反转大小写</string>
+    <string name="text_editor_sort_asc">升序排序</string>
+    <string name="text_editor_sort_desc">降序排序</string>
+    <string name="text_editor_dedupe">删除重复行</string>
+    <string name="text_editor_remove_empty">删除空行</string>
+    <string name="text_editor_trim_trailing">删除行尾空格</string>
+    <string name="text_editor_tabs_to_spaces">Tab 转空格</string>
+    <string name="text_editor_spaces_to_tabs">空格转 Tab</string>
+    <string name="text_editor_section_insert">插入</string>
+    <string name="text_editor_insert_datetime">日期时间</string>
+    <string name="text_editor_insert_file_name">文件名</string>
+    <string name="text_editor_insert_file_path">文件路径</string>
+    <string name="text_editor_need_selection">请先选中文本</string>
+    <string name="text_editor_transform_done">已转换 %1$d 个字符</string>
+    <string name="text_editor_sort_done">已排序所选行</string>
+    <string name="text_editor_no_comment_syntax">当前文件类型不支持自动注释</string>
 </resources>

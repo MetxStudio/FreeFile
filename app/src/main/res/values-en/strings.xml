@@ -1211,4 +1211,42 @@
     <string name="text_editor_status_lines">%1$d lines</string>
     <string name="text_editor_open_failed">Failed to open: %1$s</string>
     <string name="text_editor_draft_restored">Restored unsaved draft of “%1$s”</string>
+
+    <!-- Editing tools -->
+    <string name="text_editor_edit_tools">Editing tools</string>
+    <string name="text_editor_edit">Edit</string>
+    <string name="text_editor_cut">Cut</string>
+    <string name="text_editor_copy">Copy</string>
+    <string name="text_editor_paste">Paste</string>
+    <string name="text_editor_select_all">Select all</string>
+    <string name="text_editor_delete_selection">Delete selection</string>
+    <string name="text_editor_section_lines">Lines</string>
+    <string name="text_editor_duplicate_line">Duplicate line</string>
+    <string name="text_editor_delete_line">Delete line</string>
+    <string name="text_editor_move_line_up">Move line up</string>
+    <string name="text_editor_move_line_down">Move line down</string>
+    <string name="text_editor_indent">Indent</string>
+    <string name="text_editor_outdent">Outdent</string>
+    <string name="text_editor_toggle_comment">Toggle comment</string>
+    <string name="text_editor_join_lines">Join lines</string>
+    <string name="text_editor_section_transform">Transform</string>
+    <string name="text_editor_uppercase">UPPERCASE</string>
+    <string name="text_editor_lowercase">lowercase</string>
+    <string name="text_editor_title_case">Title Case</string>
+    <string name="text_editor_invert_case">Invert case</string>
+    <string name="text_editor_sort_asc">Sort ascending</string>
+    <string name="text_editor_sort_desc">Sort descending</string>
+    <string name="text_editor_dedupe">Remove duplicate lines</string>
+    <string name="text_editor_remove_empty">Remove empty lines</string>
+    <string name="text_editor_trim_trailing">Trim trailing spaces</string>
+    <string name="text_editor_tabs_to_spaces">Tabs to spaces</string>
+    <string name="text_editor_spaces_to_tabs">Spaces to tabs</string>
+    <string name="text_editor_section_insert">Insert</string>
+    <string name="text_editor_insert_datetime">Date &amp; time</string>
+    <string name="text_editor_insert_file_name">File name</string>
+    <string name="text_editor_insert_file_path">File path</string>
+    <string name="text_editor_need_selection">Select text first</string>
+    <string name="text_editor_transform_done">Converted %1$d characters</string>
+    <string name="text_editor_sort_done">Sorted selected lines</string>
+    <string name="text_editor_no_comment_syntax">Commenting is not supported for this file type</string>
 </resources>
