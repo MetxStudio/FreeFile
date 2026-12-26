@@ -1,13 +1,38 @@
 package com.freefile.tools.viewer
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.freefile.operations.FileChangeBus
 import com.freefile.tools.host.ToolSession
 import com.freefile.tools.kit.BusyRow
@@ -24,6 +49,10 @@ import com.freefile.tools.kit.ToolIo
 import com.freefile.tools.kit.ToolPage
 import com.freefile.tools.kit.ToolSmallButton
 import com.freefile.tools.kit.ToolTextField
+import com.freefile.tools.kit.ToolWorkspace
+import com.freefile.tools.kit.WorkChip
+import com.freefile.tools.kit.WorkIconButton
+import com.freefile.tools.kit.WorkStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -157,16 +186,111 @@ private object XmlToolkit {
     }
 }
 
+// =====================================================================================
+// 通用文本处理工作台：模式工具栏 + 输入编辑器 / 结果视图 + 状态栏
+// 用于 XML 与 JSON 工具，避免「输入、结果、保存」多张卡片纵向堆叠。
+// =====================================================================================
+
+@Composable
+private fun TextWorkbench(
+    title: String,
+    modes: List<String>,
+    mode: String,
+    onMode: (String) -> Unit,
+    input: String,
+    onInput: (String) -> Unit,
+    output: String,
+    status: String,
+    statusOk: Boolean,
+    busy: Boolean,
+    fileName: String,
+    onBack: () -> Unit,
+    onReadClick: () -> Unit,
+    onSaveClick: () -> Unit,
+    onRun: () -> Unit,
+    emptyHint: String
+) {
+    var showResult by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    LaunchedEffect(output) {
+        if (output.isNotEmpty()) showResult = true
+    }
+    ToolWorkspace(
+        title = title,
+        onBack = onBack,
+        actions = {
+            WorkIconButton(Icons.Rounded.FolderOpen, "读取文件", onReadClick, enabled = !busy)
+            WorkIconButton(Icons.Rounded.Save, "保存结果", onSaveClick, enabled = output.isNotEmpty() && !busy)
+        },
+        toolbar = {
+            modes.forEach { item ->
+                WorkChip(item, { onMode(item) }, selected = item == mode, enabled = !busy)
+            }
+            WorkChip("执行", onRun, icon = Icons.Rounded.PlayArrow, enabled = !busy)
+            WorkChip(
+                if (showResult) "输入" else "结果",
+                { showResult = !showResult },
+                selected = showResult,
+                enabled = output.isNotEmpty()
+            )
+            WorkChip("复制", {
+                clipboard.setText(AnnotatedString(if (showResult) output else input))
+            }, icon = Icons.Rounded.ContentCopy, enabled = (if (showResult) output else input).isNotEmpty())
+            if (busy) WorkStatus("处理中…", emphasis = true)
+        },
+        status = {
+            WorkStatus(mode, emphasis = true)
+            WorkStatus("输入 ${input.length} 字符")
+            WorkStatus("结果 ${output.length} 字符")
+            WorkStatus(fileName.ifEmpty { "未选择文件" })
+            if (status.isNotEmpty()) WorkStatus(status, emphasis = !statusOk)
+        }
+    ) {
+        when {
+            showResult && output.isNotEmpty() -> SelectionContainer {
+                Text(
+                    output,
+                    modifier = Modifier.fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .horizontalScroll(rememberScrollState())
+                        .padding(10.dp),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp
+                    )
+                )
+            }
+
+            showResult -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                WorkStatus("暂无结果，先执行一次处理", emphasis = true)
+            }
+
+            else -> OutlinedTextField(
+                value = input,
+                onValueChange = onInput,
+                modifier = Modifier.fillMaxSize().padding(8.dp),
+                textStyle = LocalTextStyle.current.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp
+                ),
+                placeholder = { Text(emptyHint) }
+            )
+        }
+    }
+}
+
 @Composable
 fun XmlToolScreen(session: ToolSession) {
     var xml by remember { mutableStateOf("") }
     var sourcePath by remember { mutableStateOf(session.files.firstOrNull() ?: "") }
     var output by remember { mutableStateOf("") }
+    var mode by remember { mutableStateOf("格式化") }
     var savePath by remember { mutableStateOf("/sdcard/Download/formatted.xml") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var statusOk by remember { mutableStateOf(true) }
-    val clipboard = LocalClipboardManager.current
+    var showOpen by remember { mutableStateOf(false) }
+    var showSave by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun load() {
@@ -230,32 +354,65 @@ fun XmlToolScreen(session: ToolSession) {
         }
     }
 
-    ToolPage(title = "XML 格式化", onBack = { session.back() }) {
-        ToolHint("XML 美化、压缩与合法性校验；格式化支持注释、CDATA 与自闭合标签。")
-        SectionCard(title = "读取文件") {
-            PathInputRow("XML 文件", sourcePath, { sourcePath = it }, mode = PickerMode.FILE)
-            ToolSmallButton("读取", onClick = { load() })
-        }
-        SectionCard(title = "内容") {
-            ToolTextField(xml, { xml = it }, "XML 文本", singleLine = false, minLines = 8)
-            ToolButton("格式化", onClick = { run("格式化") }, enabled = !busy)
-            ToolSmallButton("压缩", onClick = { run("压缩") })
-            ToolSmallButton("校验", onClick = { run("校验") })
-            if (busy) BusyRow("处理中…")
-        }
-        if (status.isNotEmpty()) StatusBanner(status, statusOk)
-        if (output.isNotEmpty()) {
-            SectionCard(title = "结果") {
-                ResultPanel(output, onCopy = {
-                    clipboard.setText(AnnotatedString(output))
-                    session.toast("已复制")
-                })
+    TextWorkbench(
+        title = "XML 格式化",
+        modes = listOf("格式化", "压缩", "校验"),
+        mode = mode,
+        onMode = { mode = it },
+        input = xml,
+        onInput = { xml = it },
+        output = output,
+        status = status,
+        statusOk = statusOk,
+        busy = busy,
+        fileName = ToolIo.fileName(sourcePath),
+        onBack = { session.back() },
+        onReadClick = { showOpen = true },
+        onSaveClick = { showSave = true },
+        onRun = { run(mode) },
+        emptyHint = "在此粘贴 XML，或点击右上角读取文件"
+    )
+
+    if (showOpen) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showOpen = false },
+            title = { Text("读取 XML") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PathInputRow("XML 文件", sourcePath, { sourcePath = it }, mode = PickerMode.FILE)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showOpen = false
+                    load()
+                }) { Text("读取") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOpen = false }) { Text("取消") }
             }
-            SectionCard(title = "保存") {
-                PathInputRow("保存到", savePath, { savePath = it }, mode = PickerMode.ANY)
-                ToolButton("保存 XML", onClick = { save() }, enabled = !busy, primary = false)
+        )
+    }
+
+    if (showSave) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showSave = false },
+            title = { Text("保存结果") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PathInputRow("保存到", savePath, { savePath = it }, mode = PickerMode.ANY)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showSave = false
+                    save()
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSave = false }) { Text("取消") }
             }
-        }
+        )
     }
 }
 
@@ -411,7 +568,8 @@ fun JsonToolScreen(session: ToolSession) {
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var statusOk by remember { mutableStateOf(true) }
-    val clipboard = LocalClipboardManager.current
+    var showOpen by remember { mutableStateOf(false) }
+    var showSave by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun load() {
@@ -480,33 +638,64 @@ fun JsonToolScreen(session: ToolSession) {
         }
     }
 
-    ToolPage(title = "JSON 工具", onBack = { session.back() }) {
-        ToolHint("JSON 格式化、压缩、校验、树形查看、字符串转义以及 JSON 与 XML 互转。")
-        SectionCard(title = "处理方式") {
-            OptionRow("操作", JSON_MODES, mode) { mode = it }
-        }
-        SectionCard(title = "读取文件") {
-            PathInputRow("JSON / XML 文件", sourcePath, { sourcePath = it }, mode = PickerMode.FILE)
-            ToolSmallButton("读取", onClick = { load() })
-        }
-        SectionCard(title = "输入") {
-            ToolTextField(input, { input = it }, "JSON 内容", singleLine = false, minLines = 8)
-            ToolButton("执行", onClick = { run() }, enabled = !busy)
-            if (busy) BusyRow("处理中…")
-        }
-        if (status.isNotEmpty()) StatusBanner(status, statusOk)
-        if (output.isNotEmpty()) {
-            SectionCard(title = "结果") {
-                ResultPanel(output, onCopy = {
-                    clipboard.setText(AnnotatedString(output))
-                    session.toast("已复制")
-                })
+    TextWorkbench(
+        title = "JSON 工具",
+        modes = JSON_MODES,
+        mode = mode,
+        onMode = { mode = it },
+        input = input,
+        onInput = { input = it },
+        output = output,
+        status = status,
+        statusOk = statusOk,
+        busy = busy,
+        fileName = ToolIo.fileName(sourcePath),
+        onBack = { session.back() },
+        onReadClick = { showOpen = true },
+        onSaveClick = { showSave = true },
+        onRun = { run() },
+        emptyHint = "在此粘贴 JSON / XML，或点击右上角读取文件"
+    )
+
+    if (showOpen) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showOpen = false },
+            title = { Text("读取文件") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PathInputRow("JSON / XML 文件", sourcePath, { sourcePath = it }, mode = PickerMode.FILE)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showOpen = false
+                    load()
+                }) { Text("读取") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOpen = false }) { Text("取消") }
             }
-            SectionCard(title = "保存") {
-                PathInputRow("保存到", savePath, { savePath = it }, mode = PickerMode.ANY)
-                ToolButton("保存结果", onClick = { save() }, enabled = !busy, primary = false)
+        )
+    }
+
+    if (showSave) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showSave = false },
+            title = { Text("保存结果") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PathInputRow("保存到", savePath, { savePath = it }, mode = PickerMode.ANY)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showSave = false
+                    save()
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSave = false }) { Text("取消") }
             }
-        }
-        if (output.isEmpty() && status.isEmpty() && !busy) EmptyHint("输入 JSON 后选择操作执行")
+        )
     }
 }

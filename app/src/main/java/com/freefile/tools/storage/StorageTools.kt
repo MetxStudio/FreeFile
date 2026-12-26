@@ -1,26 +1,38 @@
 package com.freefile.tools.storage
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.MergeType
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,6 +58,11 @@ import com.freefile.tools.kit.ToolIo
 import com.freefile.tools.kit.ToolPage
 import com.freefile.tools.kit.ToolTextField
 import com.freefile.tools.kit.ToolSmallButton
+import com.freefile.tools.kit.ToolWorkspace
+import com.freefile.tools.kit.WorkChip
+import com.freefile.tools.kit.WorkEmpty
+import com.freefile.tools.kit.WorkIconButton
+import com.freefile.tools.kit.WorkStatus
 import com.freefile.ui.editor.TextCodec
 import com.freefile.vfs.EngineSelector
 import com.freefile.vfs.VfsEntry
@@ -406,6 +423,7 @@ fun FolderCompareScreen(session: ToolSession) {
     var items by remember { mutableStateOf<List<DiffItem>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
     var summary by remember { mutableStateOf("") }
+    var showConfig by remember { mutableStateOf(false) }
 
     fun compare() {
         scope.launch {
@@ -450,40 +468,137 @@ fun FolderCompareScreen(session: ToolSession) {
         }
     }
 
-    ToolPage(title = "文件夹对比", onBack = { session.back() }) {
-        ToolHint("按相对路径比对两个目录：仅一侧存在、大小不同、内容不同（可选哈希校验）。")
-        SectionCard(title = "对比目录") {
-            PathInputRow("左侧目录", left, { left = it }, mode = PickerMode.DIRECTORY)
-            PathInputRow("右侧目录", right, { right = it }, mode = PickerMode.DIRECTORY)
-            SwitchRow("内容哈希比对", useHash, { useHash = it }, "对大小相同的文件做 MD5 校验，较慢")
-            SwitchRow("隐藏相同项", ignoreSame, { ignoreSame = it })
-            ToolButton("开始对比", onClick = { compare() },
+    val visible = items.filter { !ignoreSame || it.state != DiffState.SAME }
+    val sameCount = items.count { it.state == DiffState.SAME }
+    val leftOnly = items.count { it.state == DiffState.ONLY_LEFT }
+    val rightOnly = items.count { it.state == DiffState.ONLY_RIGHT }
+    val sizeDiff = items.count { it.state == DiffState.SIZE_DIFF }
+    val contentDiff = items.count { it.state == DiffState.CONTENT_DIFF }
+
+    ToolWorkspace(
+        title = "文件夹对比",
+        onBack = { session.back() },
+        actions = {
+            WorkIconButton(Icons.Rounded.Folder, "选择目录", { showConfig = true })
+            WorkIconButton(
+                Icons.Rounded.PlayArrow, "开始对比", { compare() },
+                enabled = !busy && left.isNotBlank() && right.isNotBlank()
+            )
+        },
+        toolbar = {
+            WorkChip("开始对比", { compare() }, icon = Icons.Rounded.CompareArrows,
                 enabled = !busy && left.isNotBlank() && right.isNotBlank())
-            if (busy) BusyRow("正在遍历目录…")
-            if (summary.isNotEmpty()) Text(summary, style = MaterialTheme.typography.bodySmall)
+            WorkChip("隐藏相同", { ignoreSame = !ignoreSame }, selected = ignoreSame)
+            WorkChip("哈希校验", { useHash = !useHash }, selected = useHash)
+            WorkChip("选择目录", { showConfig = true }, icon = Icons.Rounded.Folder)
+            if (busy) WorkStatus("遍历目录中…", emphasis = true)
+        },
+        status = {
+            WorkStatus("条目 ${items.size}", emphasis = items.isNotEmpty())
+            WorkStatus("相同 $sameCount")
+            WorkStatus("仅左 $leftOnly")
+            WorkStatus("仅右 $rightOnly")
+            WorkStatus("大小 $sizeDiff")
+            WorkStatus("内容 $contentDiff")
+            if (summary.startsWith("对比失败")) WorkStatus(summary, emphasis = true)
         }
-        val visible = items.filter { !ignoreSame || it.state != DiffState.SAME }
-        if (visible.isNotEmpty()) {
-            SectionCard(title = "差异列表（${visible.size}）") {
-                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
-                    items(visible.take(2000)) { item ->
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Text(item.relative, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
+    ) {
+        if (items.isEmpty()) {
+            if (busy) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    WorkStatus("正在遍历目录…", emphasis = true)
+                }
+            } else {
+                WorkEmpty(
+                    icon = Icons.Rounded.CompareArrows,
+                    title = "选择两个目录开始对比",
+                    hint = "按相对路径比对：仅一侧存在、大小不同、内容不同",
+                    actionText = "选择目录",
+                    onAction = { showConfig = true }
+                )
+            }
+        } else if (visible.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                WorkStatus("两个目录内容一致", emphasis = true)
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        ToolIo.fileName(left),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        ToolIo.fileName(right),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    items(visible.take(3000)) { item ->
+                        val color = when (item.state) {
+                            DiffState.SAME -> MaterialTheme.colorScheme.onSurfaceVariant
+                            DiffState.CONTENT_DIFF, DiffState.SIZE_DIFF -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                        Column(
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                item.relative,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Text(
                                 "${item.state.label} · 左 ${ToolIo.humanSize(item.leftSize)} / 右 ${ToolIo.humanSize(item.rightSize)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = when (item.state) {
-                                    DiffState.SAME -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    DiffState.CONTENT_DIFF, DiffState.SIZE_DIFF -> MaterialTheme.colorScheme.error
-                                    else -> MaterialTheme.colorScheme.primary
-                                }
+                                color = color
                             )
                         }
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        )
                     }
                 }
             }
         }
+    }
+
+    if (showConfig) {
+        AlertDialog(
+            onDismissRequest = { showConfig = false },
+            title = { Text("对比目录") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PathInputRow("左侧目录", left, { left = it }, mode = PickerMode.DIRECTORY)
+                    PathInputRow("右侧目录", right, { right = it }, mode = PickerMode.DIRECTORY)
+                    SwitchRow("内容哈希比对", useHash, { useHash = it }, "对大小相同的文件做 MD5 校验，较慢")
+                    SwitchRow("隐藏相同项", ignoreSame, { ignoreSame = it })
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showConfig = false
+                    compare()
+                }) { Text("对比") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfig = false }) { Text("取消") }
+            }
+        )
     }
 }
 
@@ -560,46 +675,113 @@ fun TextMergeScreen(session: ToolSession) {
         }
     }
 
-    ToolPage(title = "文本批量合并", onBack = { session.back() }) {
-        ToolHint("按列表顺序流式追加多个文本文件为一个文件，自动使用各文件检测到的编码解码。")
-        SectionCard(title = "源文件（${files.size}）") {
-            files.forEachIndexed { index, path ->
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    Text("${index + 1}. ${ToolIo.fileName(path)}",
-                        style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    ToolSmallButton("↑", onClick = {
-                        if (index > 0) {
-                            files = files.toMutableList().also { it.add(index - 1, it.removeAt(index)) }
+    ToolWorkspace(
+        title = "文本合并",
+        onBack = { session.back() },
+        actions = {
+            WorkIconButton(Icons.Rounded.Folder, "添加文件", { showPicker = true }, enabled = !busy)
+            WorkIconButton(
+                Icons.Rounded.PlayArrow, "开始合并", { merge() },
+                enabled = !busy && files.isNotEmpty() && output.isNotBlank()
+            )
+        },
+        toolbar = {
+            WorkChip("开始合并", { merge() }, icon = Icons.Rounded.MergeType,
+                enabled = !busy && files.isNotEmpty() && output.isNotBlank())
+            WorkChip("添加文件", { showPicker = true }, icon = Icons.Rounded.Folder)
+            listOf("换行", "双换行", "分隔线", "无").forEach { item ->
+                WorkChip(item, { separator = item }, selected = separator == item)
+            }
+            if (busy) WorkStatus("合并中…", emphasis = true)
+        },
+        status = {
+            WorkStatus("源 ${files.size} 个", emphasis = files.isNotEmpty())
+            WorkStatus("分隔 $separator")
+            WorkStatus(encoding)
+            WorkStatus(ToolIo.fileName(output).ifEmpty { "未设置输出" })
+            if (log.isNotEmpty()) WorkStatus(log, emphasis = log.startsWith("合并失败"))
+        }
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            if (files.isEmpty()) {
+                WorkEmpty(
+                    icon = Icons.Rounded.MergeType,
+                    title = "添加待合并的文本文件",
+                    hint = "按列表顺序流式追加，自动识别各文件编码",
+                    actionText = "添加文件",
+                    onAction = { showPicker = true }
+                )
+            } else {
+                LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    itemsIndexed(files) { index, path ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${index + 1}",
+                                modifier = Modifier.width(26.dp),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                ToolIo.fileName(path),
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            WorkChip("↑", {
+                                if (index > 0) {
+                                    files = files.toMutableList().also { it.add(index - 1, it.removeAt(index)) }
+                                }
+                            }, enabled = index > 0)
+                            Spacer(Modifier.width(4.dp))
+                            WorkChip("↓", {
+                                if (index < files.lastIndex) {
+                                    files = files.toMutableList().also { it.add(index + 1, it.removeAt(index)) }
+                                }
+                            }, enabled = index < files.lastIndex)
+                            Spacer(Modifier.width(4.dp))
+                            WorkChip("移除", {
+                                files = files.toMutableList().also { it.removeAt(index) }
+                            })
                         }
-                    })
-                    Gap(2)
-                    ToolSmallButton("↓", onClick = {
-                        if (index < files.lastIndex) {
-                            files = files.toMutableList().also { it.add(index + 1, it.removeAt(index)) }
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("UTF-8", "GBK", "UTF-16LE").forEach { item ->
+                            WorkChip(item, { encoding = item }, selected = encoding == item)
                         }
-                    })
-                    Gap(2)
-                    ToolSmallButton("删除", onClick = {
-                        files = files.toMutableList().also { it.removeAt(index) }
-                    })
+                        WorkChip(
+                            if (addSourceName) "带文件名标记" else "不带标记",
+                            { addSourceName = !addSourceName },
+                            selected = addSourceName
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ToolTextField(output, { output = it }, "输出文件", modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(6.dp))
+                        WorkChip("浏览", { showOutputPicker = true })
+                    }
+                    ToolButton(
+                        if (busy) "合并中…" else "开始合并",
+                        onClick = { merge() },
+                        enabled = !busy && output.isNotBlank()
+                    )
                 }
             }
-            if (files.isEmpty()) EmptyHint("添加待合并文件")
-            ToolSmallButton("添加文件", onClick = { showPicker = true })
-        }
-        SectionCard(title = "输出") {
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                ToolTextField(output, { output = it }, "输出文件", modifier = Modifier.weight(1f))
-                Gap(2)
-                ToolSmallButton("浏览", onClick = { showOutputPicker = true })
-            }
-            OptionRow("分隔符", listOf("换行", "双换行", "分隔线", "无"), separator) { separator = it }
-            OptionRow("输出编码", listOf("UTF-8", "GBK", "UTF-16LE"), encoding) { encoding = it }
-            SwitchRow("插入源文件名标记", addSourceName, { addSourceName = it })
-            ToolButton("开始合并", onClick = { merge() }, enabled = !busy && files.isNotEmpty() && output.isNotBlank())
-            if (busy) BusyRow("合并中…")
-            if (log.isNotEmpty()) StatusBanner(log, !log.startsWith("合并失败"))
         }
     }
 

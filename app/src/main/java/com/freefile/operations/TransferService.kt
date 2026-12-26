@@ -35,6 +35,7 @@ class TransferService : Service() {
             TransferManager.tasks.value
                 .filter { it.progress.state == TaskState.RUNNING }
                 .forEach { TransferManager.cancel(it.progress.taskId) }
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_TOGGLE_PAUSE_ALL) {
@@ -48,6 +49,19 @@ class TransferService : Service() {
             lastNotify = 0L
         }
         ensureChannel()
+        // 必须在本回调内调用 startForeground：小文件任务可能在服务启动前就已结束，
+        // 若此时只 stopSelf 而不进入前台，Android 12+ 会抛
+        // ForegroundServiceDidNotStartInTimeException 导致应用闪退。
+        val runningNow = TransferManager.tasks.value.filter { it.progress.state == TaskState.RUNNING }
+        startForeground(
+            NOTIF_ID,
+            buildNotification(runningNow, TransferManager.pausedTaskIds.value)
+        )
+        if (runningNow.isEmpty()) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (collectJob == null) {
             collectJob = scope.launch {
                 combine(TransferManager.tasks, TransferManager.pausedTaskIds) { tasks, paused ->
@@ -67,6 +81,8 @@ class TransferService : Service() {
     private fun onTasks(list: List<TransferManager.Task>, paused: Set<Long>) {
         val running = list.filter { it.progress.state == TaskState.RUNNING }
         if (running.isEmpty()) {
+            // 二次确认：避免"旧任务结束"与"新任务入队"并发时误停服务
+            if (TransferManager.tasks.value.any { it.progress.state == TaskState.RUNNING }) return
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             collectJob?.cancel()
@@ -74,9 +90,10 @@ class TransferService : Service() {
             return
         }
         val now = System.currentTimeMillis()
-        if (now - lastNotify < 500) return
-        lastNotify = now
-        startForeground(NOTIF_ID, buildNotification(running, paused))
+        if (now - lastNotify >= 500) {
+            lastNotify = now
+            runCatching { startForeground(NOTIF_ID, buildNotification(running, paused)) }
+        }
     }
 
     private fun buildNotification(
@@ -87,7 +104,7 @@ class TransferService : Service() {
         val total = running.sumOf { it.progress.totalBytes }
         val percent = if (total > 0) ((done * 100) / total).toInt().coerceIn(0, 100) else -1
         val current = running.firstOrNull()?.progress?.currentFile ?: ""
-        val allPaused = running.all { it.progress.taskId in paused }
+        val allPaused = running.isNotEmpty() && running.all { it.progress.taskId in paused }
         val progressText = if (percent >= 0) "$percent% · ${running.size} 项任务"
         else "${running.size} 项任务"
         val content = if (allPaused) getString(R.string.transfer_notification_paused, running.size)

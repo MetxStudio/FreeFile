@@ -4,8 +4,16 @@ import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -19,18 +27,17 @@ import com.freefile.operations.FileChangeBus
 import com.freefile.tools.host.ToolSession
 import com.freefile.tools.kit.BusyRow
 import com.freefile.tools.kit.EmptyHint
-import com.freefile.tools.kit.OptionRow
 import com.freefile.tools.kit.PathInputRow
 import com.freefile.tools.kit.PickerMode
-import com.freefile.tools.kit.SectionCard
 import com.freefile.tools.kit.StatusBanner
 import com.freefile.tools.kit.ToolButton
-import com.freefile.tools.kit.ToolHint
 import com.freefile.tools.kit.ToolIo
 import com.freefile.tools.kit.ToolMultiFilePickerDialog
-import com.freefile.tools.kit.ToolPage
-import com.freefile.tools.kit.ToolSmallButton
 import com.freefile.tools.kit.ToolTextField
+import com.freefile.tools.kit.ToolWorkspace
+import com.freefile.tools.kit.WorkChip
+import com.freefile.tools.kit.WorkIconButton
+import com.freefile.tools.kit.WorkStatus
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
@@ -59,13 +66,15 @@ private object PdfToolkit {
         withContext(Dispatchers.IO) {
             init(context)
             val merged = PDDocument()
+            // 导入的页仍引用源文档的内容流（COSStream），因此所有源文档必须
+            // 保持打开直到 merged.save() 完成，否则会报 "COSStream has been closed"。
+            val documents = mutableListOf<PDDocument>()
             try {
                 sources.forEach { source ->
-                    val bytes = ToolIo.readBytes(source)
-                    load(bytes).use { document ->
-                        for (index in 0 until document.numberOfPages) {
-                            merged.importPage(document.getPage(index))
-                        }
+                    val document = load(ToolIo.readBytes(source))
+                    documents.add(document)
+                    for (index in 0 until document.numberOfPages) {
+                        merged.importPage(document.getPage(index))
                     }
                 }
                 val out = ByteArrayOutputStream()
@@ -74,6 +83,7 @@ private object PdfToolkit {
                 FileChangeBus.notify(output.substringBeforeLast('/', "/"))
                 "合并完成：${sources.size} 个文件 → ${merged.numberOfPages} 页"
             } finally {
+                documents.forEach { runCatching { it.close() } }
                 merged.close()
             }
         }
@@ -199,14 +209,23 @@ private object PdfToolkit {
     suspend fun extractText(context: Context, source: String, output: String): String =
         withContext(Dispatchers.IO) {
             init(context)
+            // 文本结果必须落成 .txt：即使界面传入的是 output.pdf 也自动改写扩展名
+            val target = withExtension(output, ".txt")
             val bytes = ToolIo.readBytes(source)
             load(bytes).use { document ->
                 val text = PDFTextStripper().getText(document)
-                ToolIo.writeText(output, text)
-                FileChangeBus.notify(output.substringBeforeLast('/', "/"))
-                "已提取文本 ${text.length} 字 → $output"
+                ToolIo.writeText(target, text)
+                FileChangeBus.notify(target.substringBeforeLast('/', "/"))
+                "已提取文本 ${text.length} 字 → $target"
             }
         }
+}
+
+/** 同目录同文件名替换扩展名（用于按操作类型切换 PDF / TXT 输出）。 */
+private fun withExtension(path: String, extension: String): String {
+    val dir = path.substringBeforeLast('/', "")
+    val base = ToolIo.baseName(path).ifEmpty { "output" }
+    return ToolIo.outputIn(dir.ifEmpty { "/" }, base + extension)
 }
 
 @Composable
@@ -252,36 +271,88 @@ fun PdfToolsScreen(session: ToolSession) {
         }
     }
 
-    ToolPage(title = "PDF 工具", onBack = { session.back() }) {
-        ToolHint("基于 PDFBox 的本地处理：合并、按页分割、提取/删除页、AES 加密与解密、提取文本。")
-        SectionCard(title = "处理方式") {
-            OptionRow("操作", PDF_MODES, mode) { mode = it }
-        }
-        SectionCard(title = "源文件") {
-            if (files.isEmpty()) {
-                Text("尚未选择文件", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+    ToolWorkspace(
+        title = "PDF 工具",
+        onBack = { session.back() },
+        actions = {
+            WorkIconButton(Icons.Rounded.Add, "添加文件", { showPicker = true }, enabled = !busy)
+            WorkIconButton(Icons.Rounded.PlayArrow, "开始处理", { run() }, enabled = !busy && files.isNotEmpty())
+        },
+        toolbar = {
+            PDF_MODES.forEach { item ->
+                WorkChip(item, {
+                    mode = item
+                    output = withExtension(output, if (item == "提取文本") ".txt" else ".pdf")
+                }, selected = item == mode, enabled = !busy)
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                files.forEach { path ->
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            if (busy) WorkStatus("处理中…", emphasis = true)
+        },
+        status = {
+            WorkStatus(mode, emphasis = true)
+            WorkStatus("源 ${files.size} 个")
+            WorkStatus(if (mode == "按页分割") outputDir else ToolIo.fileName(output))
+            if (status.isNotEmpty()) WorkStatus(status, emphasis = !statusOk)
+        }
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                "基于 PDFBox 的本地处理：合并、按页分割、提取/删除页、AES 加密与解密、提取文本。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (files.isEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                    ) {
                         Text(
-                            path,
+                            "尚未选择 PDF 文件",
                             modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1
+                            style = MaterialTheme.typography.bodySmall
                         )
-                        ToolSmallButton("移除", onClick = { files = files - path })
+                        WorkChip("选择文件", { showPicker = true }, icon = Icons.Rounded.Add)
                     }
                 }
+            } else {
+                Text("源文件（${files.size}）", style = MaterialTheme.typography.labelMedium)
+                files.take(12).forEach { path ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                    ) {
+                        Text(
+                            ToolIo.fileName(path),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                        WorkChip("移除", { files = files - path }, enabled = !busy)
+                    }
+                }
+                if (files.size > 12) {
+                    Text(
+                        "另有 ${files.size - 12} 个文件未显示",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (mode != "合并" && files.size > 1) {
+                    Text(
+                        "当前操作只处理第一个文件",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
-            ToolSmallButton("添加文件", onClick = { showPicker = true })
-            if (mode != "合并" && files.size > 1) {
-                Text("当前操作只处理第一个文件", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        SectionCard(title = "参数") {
             if (mode in listOf("提取页", "删除页")) {
                 ToolTextField(range, { range = it }, "页码（如 1-3,5）")
             }
@@ -296,11 +367,15 @@ fun PdfToolsScreen(session: ToolSession) {
             } else {
                 PathInputRow("输出文件", output, { output = it }, mode = PickerMode.ANY)
             }
+            ToolButton(
+                if (busy) "处理中…" else "开始处理",
+                onClick = { run() },
+                enabled = !busy && files.isNotEmpty()
+            )
+            if (busy) BusyRow("正在处理 PDF…")
+            if (status.isNotEmpty()) StatusBanner(status, statusOk)
+            if (status.isEmpty() && !busy) EmptyHint("选择 PDF 与操作后点击开始处理")
         }
-        ToolButton(if (busy) "处理中…" else "开始处理", onClick = { run() }, enabled = !busy)
-        if (busy) BusyRow("正在处理 PDF…")
-        if (status.isNotEmpty()) StatusBanner(status, statusOk)
-        if (status.isEmpty() && !busy) EmptyHint("选择 PDF 与操作后点击开始处理")
     }
 
     if (showPicker) {
