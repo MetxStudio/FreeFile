@@ -68,6 +68,7 @@ import com.freefile.tools.kit.ToolWorkspace
 import com.freefile.tools.kit.WorkChip
 import com.freefile.tools.kit.WorkEmpty
 import com.freefile.tools.kit.WorkStatus
+import com.freefile.tools.kit.WorkVerticalScrollbar
 import com.freefile.tools.unzip.CompressionEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -325,33 +326,39 @@ fun TextCompareScreen(session: ToolSession) {
                     splitMode = splitMode
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                if (splitMode) {
-                    LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        itemsIndexed(visibleSide) { index, row ->
-                            SideDiffRow(
-                                row = row,
-                                focused = index == cursorChange,
-                                onClick = {
-                                    val text = listOfNotNull(row.left, row.right).joinToString("\n")
-                                    clipboard.setText(AnnotatedString(text))
-                                    session.toast("已复制该行")
-                                }
-                            )
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    if (splitMode) {
+                        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                            itemsIndexed(visibleSide) { index, row ->
+                                SideDiffRow(
+                                    row = row,
+                                    focused = index == cursorChange,
+                                    onClick = {
+                                        val text = listOfNotNull(row.left, row.right).joinToString("\n")
+                                        clipboard.setText(AnnotatedString(text))
+                                        session.toast("已复制该行")
+                                    }
+                                )
+                            }
+                        }
+                    } else {
+                        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                            itemsIndexed(visibleUnified) { index, line ->
+                                UnifiedDiffRow(
+                                    line = line,
+                                    focused = index == cursorChange,
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(line.text))
+                                        session.toast("已复制该行")
+                                    }
+                                )
+                            }
                         }
                     }
-                } else {
-                    LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        itemsIndexed(visibleUnified) { index, line ->
-                            UnifiedDiffRow(
-                                line = line,
-                                focused = index == cursorChange,
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(line.text))
-                                    session.toast("已复制该行")
-                                }
-                            )
-                        }
-                    }
+                    WorkVerticalScrollbar(
+                        state = listState,
+                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp)
+                    )
                 }
             }
         }
@@ -670,18 +677,24 @@ fun HexCompareScreen(session: ToolSession) {
             Column(Modifier.fillMaxSize()) {
                 HexDiffHeader(ToolIo.fileName(leftPath), ToolIo.fileName(rightPath))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f)) {
-                    itemsIndexed(diffs) { index, diff ->
-                        HexDiffRow(
-                            diff = diff,
-                            focused = index == cursor,
-                            onClick = {
-                                clipboard.setText(AnnotatedString("0x" + diff.offset.toString(16).uppercase()))
-                                session.toast("已复制偏移")
-                            }
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                        itemsIndexed(diffs) { index, diff ->
+                            HexDiffRow(
+                                diff = diff,
+                                focused = index == cursor,
+                                onClick = {
+                                    clipboard.setText(AnnotatedString("0x" + diff.offset.toString(16).uppercase()))
+                                    session.toast("已复制偏移")
+                                }
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        }
                     }
+                    WorkVerticalScrollbar(
+                        state = listState,
+                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp)
+                    )
                 }
             }
         }

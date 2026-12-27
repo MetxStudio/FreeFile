@@ -76,6 +76,7 @@ import com.freefile.tools.kit.WorkChip
 import com.freefile.tools.kit.WorkEmpty
 import com.freefile.tools.kit.WorkIconButton
 import com.freefile.tools.kit.WorkStatus
+import com.freefile.tools.kit.WorkVerticalScrollbar
 import com.freefile.tools.kit.ToolWorkspace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -95,6 +96,9 @@ private const val HEX_COLUMNS = 8
 private const val HEX_EDIT_LIMIT = 32 * 1024 * 1024
 
 private const val HEX_MAX_MATCHES = 5000
+
+/** 小文件点击字节后弹出 Hex 专用键盘；大文件保留精确偏移编辑，避免频繁弹窗。 */
+private const val HEX_QUICK_EDIT_LIMIT = 256 * 1024
 
 private fun toHexByte(value: Int): String {
     val text = (value and 0xFF).toString(16).uppercase()
@@ -584,7 +588,11 @@ fun HexEditorScreen(session: ToolSession) {
             return
         }
         editOffset = offset.toString()
-        editValue = toHexByte(current[offset].toInt())
+        editValue = if (current.size <= HEX_QUICK_EDIT_LIMIT) {
+            ""
+        } else {
+            toHexByte(current[offset].toInt())
+        }
         showEditDialog = true
     }
 
@@ -687,11 +695,12 @@ fun HexEditorScreen(session: ToolSession) {
                 HexHeader()
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 val rowCount = (data.size + HEX_COLUMNS - 1) / HEX_COLUMNS
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxWidth().weight(1f)
-                ) {
-                    items(rowCount) { row ->
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize().padding(end = 8.dp)
+                    ) {
+                        items(rowCount) { row ->
                         HexRow(
                             buffer = data,
                             revision = revision,
@@ -704,6 +713,9 @@ fun HexEditorScreen(session: ToolSession) {
                                 anchor = offset
                                 pendingNibble = null
                                 runCatching { focusRequester.requestFocus() }
+                                if (readable && data.size <= HEX_QUICK_EDIT_LIMIT) {
+                                    openEditDialog()
+                                }
                             },
                             onLongPress = { offset ->
                                 pendingNibble = null
@@ -715,8 +727,13 @@ fun HexEditorScreen(session: ToolSession) {
                                     cursor = offset
                                 }
                             }
-                        )
+                            )
+                        }
                     }
+                    WorkVerticalScrollbar(
+                        state = listState,
+                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp)
+                    )
                 }
             }
         }
@@ -747,16 +764,41 @@ fun HexEditorScreen(session: ToolSession) {
     }
 
     if (showEditDialog) {
+        val quickEdit = (buffer?.size ?: Int.MAX_VALUE) <= HEX_QUICK_EDIT_LIMIT
         AlertDialog(
             onDismissRequest = { showEditDialog = false },
-            title = { Text("改写字节") },
+            title = { Text(if (quickEdit) "快捷改写 · ${offsetLabel(cursor ?: 0)}" else "改写字节") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ToolTextField(editOffset, { editOffset = it }, "偏移（十进制或 0x）")
-                    ToolTextField(editValue, { editValue = it }, "字节值（Hex，如 FF）")
+                    if (!quickEdit) {
+                        ToolTextField(editOffset, { editOffset = it }, "偏移（十进制或 0x）")
+                    }
+                    ToolTextField(
+                        value = editValue,
+                        onValueChange = {
+                            editValue = if (quickEdit) {
+                                it.filter { char -> char.isDigit() || char.uppercaseChar() in 'A'..'F' }
+                                    .uppercase().take(2)
+                            } else it
+                        },
+                        label = "字节值（00 ~ FF）",
+                        placeholder = if (quickEdit) "使用下方 Hex 键盘输入" else null
+                    )
+                    if (quickEdit) {
+                        HexInputKeyboard(
+                            onKey = { key -> if (editValue.length < 2) editValue += key },
+                            onBackspace = { editValue = editValue.dropLast(1) },
+                            onClear = { editValue = "" }
+                        )
+                    }
                 }
             },
-            confirmButton = { TextButton(onClick = { applySetByte() }) { Text("写入") } },
+            confirmButton = {
+                TextButton(
+                    onClick = { applySetByte() },
+                    enabled = !quickEdit || editValue.length == 2
+                ) { Text("写入") }
+            },
             dismissButton = { TextButton(onClick = { showEditDialog = false }) { Text("取消") } }
         )
     }
@@ -861,6 +903,27 @@ private fun SearchPanel(
                 Spacer(Modifier.width(6.dp))
                 WorkChip("跳转", onJump)
             }
+        }
+    }
+}
+
+/** 小文件快捷编辑键盘：只允许两位 Hex，确认前不会改变文件。 */
+@Composable
+private fun HexInputKeyboard(onKey: (String) -> Unit, onBackspace: () -> Unit, onClear: () -> Unit) {
+    val keys = listOf("0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F")
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        keys.chunked(4).forEach { rowKeys ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                rowKeys.forEach { key ->
+                    TextButton(onClick = { onKey(key) }, modifier = Modifier.weight(1f)) {
+                        Text(key, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = onClear, modifier = Modifier.weight(1f)) { Text("清空") }
+            TextButton(onClick = onBackspace, modifier = Modifier.weight(1f)) { Text("退格") }
         }
     }
 }

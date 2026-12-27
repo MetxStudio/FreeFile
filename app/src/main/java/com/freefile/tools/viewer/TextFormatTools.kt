@@ -4,6 +4,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -16,7 +17,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,6 +53,8 @@ import com.freefile.tools.kit.ToolWorkspace
 import com.freefile.tools.kit.WorkChip
 import com.freefile.tools.kit.WorkIconButton
 import com.freefile.tools.kit.WorkStatus
+import com.freefile.tools.kit.WorkTextEditor
+import com.freefile.tools.kit.WorkVerticalScrollbar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -212,6 +214,7 @@ private fun TextWorkbench(
 ) {
     var showResult by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
+    val resultScroll = rememberScrollState()
     LaunchedEffect(output) {
         if (output.isNotEmpty()) showResult = true
     }
@@ -247,17 +250,23 @@ private fun TextWorkbench(
         }
     ) {
         when {
-            showResult && output.isNotEmpty() -> SelectionContainer {
-                Text(
-                    output,
-                    modifier = Modifier.fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .horizontalScroll(rememberScrollState())
-                        .padding(10.dp),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp
+            showResult && output.isNotEmpty() -> Box(Modifier.fillMaxSize()) {
+                SelectionContainer {
+                    Text(
+                        output,
+                        modifier = Modifier.fillMaxSize()
+                            .verticalScroll(resultScroll)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(10.dp),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp
+                        )
                     )
+                }
+                WorkVerticalScrollbar(
+                    state = resultScroll,
+                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp)
                 )
             }
 
@@ -265,7 +274,7 @@ private fun TextWorkbench(
                 WorkStatus("暂无结果，先执行一次处理", emphasis = true)
             }
 
-            else -> OutlinedTextField(
+            else -> WorkTextEditor(
                 value = input,
                 onValueChange = onInput,
                 modifier = Modifier.fillMaxSize().padding(8.dp),
@@ -273,7 +282,7 @@ private fun TextWorkbench(
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp
                 ),
-                placeholder = { Text(emptyHint) }
+                placeholder = emptyHint
             )
         }
     }

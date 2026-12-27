@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -73,6 +74,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.freefile.R
+import com.freefile.tools.kit.WorkTextEditor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -754,7 +756,7 @@ fun RichEditorScreen(
                             modifier = Modifier.padding(24.dp)
                         )
                     }
-                    mode == EditorMode.SOURCE -> OutlinedTextField(
+                    mode == EditorMode.SOURCE -> WorkTextEditor(
                         value = sourceField,
                         onValueChange = {
                             sourceField = it
@@ -762,7 +764,7 @@ fun RichEditorScreen(
                             visualDirty = false
                         },
                         readOnly = readOnly,
-                        label = { Text(stringResource(R.string.rich_editor_w1_source_hint)) },
+                        label = stringResource(R.string.rich_editor_w1_source_hint),
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         modifier = Modifier
                             .fillMaxSize()
@@ -772,14 +774,21 @@ fun RichEditorScreen(
                         html = currentSourceHtml,
                         modifier = Modifier.fillMaxSize()
                     )
-                    else -> AndroidView(
-                        factory = {
-                            (controller.webView.parent as? ViewGroup)?.removeView(controller.webView)
-                            controller.webView
-                        },
-                        update = { controller.setReadOnly(!visualEditable) },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    else -> Box(Modifier.fillMaxSize()) {
+                        AndroidView(
+                            factory = {
+                                (controller.webView.parent as? ViewGroup)?.removeView(controller.webView)
+                                controller.webView
+                            },
+                            update = { controller.setReadOnly(!visualEditable) },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        RichWebViewScrollbar(
+                            webView = controller.webView,
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                                .fillMaxHeight().padding(vertical = 4.dp)
+                        )
+                    }
                 }
             }
         }
@@ -881,11 +890,17 @@ private fun HtmlPreview(html: String, modifier: Modifier = Modifier) {
     DisposableEffect(preview) {
         onDispose { preview.destroy() }
     }
-    AndroidView(
-        factory = { preview },
-        update = { it.render(html) },
-        modifier = modifier
-    )
+    Box(modifier) {
+        AndroidView(
+            factory = { preview },
+            update = { it.render(html) },
+            modifier = Modifier.fillMaxSize()
+        )
+        RichWebViewScrollbar(
+            webView = preview,
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp)
+        )
+    }
 }
 
 @Composable

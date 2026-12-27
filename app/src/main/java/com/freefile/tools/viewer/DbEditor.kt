@@ -60,6 +60,7 @@ import com.freefile.tools.kit.WorkChip
 import com.freefile.tools.kit.WorkEmpty
 import com.freefile.tools.kit.WorkIconButton
 import com.freefile.tools.kit.WorkStatus
+import com.freefile.tools.kit.WorkVerticalScrollbar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -179,6 +180,7 @@ fun DbEditorScreen(session: ToolSession) {
     val gridState = rememberLazyListState()
 
     fun loadTable(db: SQLiteDatabase, table: String, newOffset: Int) {
+        if (busy) return
         if (table.isBlank()) {
             columns = emptyList()
             rows = emptyList()
@@ -198,6 +200,7 @@ fun DbEditorScreen(session: ToolSession) {
     }
 
     fun open() {
+        if (busy) return
         if (path.isBlank()) {
             session.toast("请先选择数据库文件")
             return
@@ -238,7 +241,7 @@ fun DbEditorScreen(session: ToolSession) {
 
     fun runSql() {
         val db = database ?: return
-        if (sql.isBlank()) return
+        if (busy || sql.isBlank()) return
         scope.launch {
             busy = true
             val trimmed = sql.trim()
@@ -271,6 +274,7 @@ fun DbEditorScreen(session: ToolSession) {
 
     fun saveBack() {
         val db = database ?: return
+        if (busy) return
         scope.launch {
             busy = true
             val result = runCatching {
@@ -278,14 +282,27 @@ fun DbEditorScreen(session: ToolSession) {
                     runCatching { db.rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { it.moveToFirst() } }
                     db.close()
                     ToolIo.copyEntry(cachePath, path)
-                    FileChangeBus.notify(path.substringBeforeLast('/', "/"))
                 }
             }
+            if (result.isSuccess) {
+                database = null
+                opened = false
+                FileChangeBus.notify(path.substringBeforeLast('/', "/"))
+            } else {
+                // 写回前必须关闭 SQLite；失败时重新打开缓存副本，保留现场供用户重试。
+                database = runCatching {
+                    withContext(Dispatchers.IO) { DbToolkit.openDatabase(File(cachePath)) }
+                }.getOrNull()
+                opened = database != null
+            }
             busy = false
-            database = null
-            opened = false
             statusOk = result.isSuccess
-            status = if (result.isSuccess) "已保存回 $path" else "保存失败：${result.exceptionOrNull()?.message}"
+            status = if (result.isSuccess) {
+                "已保存回 $path"
+            } else {
+                val detail = result.exceptionOrNull()?.message ?: "未知错误"
+                if (opened) "保存失败：$detail；已保留当前副本，可重试" else "保存失败：$detail；请重新打开副本"
+            }
         }
     }
 
@@ -494,83 +511,93 @@ private fun DataGrid(
 ) {
     val cellWidth = 128.dp
     val indexWidth = 42.dp
-    val tableWidth = indexWidth + cellWidth * columns.size
+    val tableWidth = cellWidth * columns.size
     val headerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
     val horizontal = rememberScrollState()
 
     Box(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxSize().horizontalScroll(horizontal)) {
-            Column(Modifier.fillMaxHeight().width(tableWidth)) {
-                Row(Modifier.fillMaxWidth().background(headerColor).padding(vertical = 6.dp)) {
-                    Text(
-                        "#",
-                        modifier = Modifier.width(indexWidth).padding(start = 6.dp),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace, fontSize = 10.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    columns.forEach { column ->
-                        Text(
-                            column,
-                            modifier = Modifier.width(cellWidth).padding(start = 6.dp),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace, fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().background(headerColor).padding(vertical = 6.dp)) {
+                Text(
+                    "#",
+                    modifier = Modifier.width(indexWidth).padding(start = 6.dp),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace, fontSize = 10.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(Modifier.weight(1f).horizontalScroll(horizontal)) {
+                    Row(Modifier.width(tableWidth)) {
+                        columns.forEach { column ->
+                            Text(
+                                column,
+                                modifier = Modifier.width(cellWidth).padding(start = 6.dp),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace, fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                LazyColumn(state = state, modifier = Modifier.fillMaxHeight().width(tableWidth)) {
-                    itemsIndexed(rows) { rowIndex, row ->
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .background(
-                                    if (rowIndex % 2 == 0) Color.Transparent
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.14f)
-                                )
-                                .padding(vertical = 5.dp)
-                        ) {
-                            Text(
-                                (startIndex + rowIndex + 1).toString(),
-                                modifier = Modifier.width(indexWidth).padding(start = 6.dp),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = FontFamily.Monospace, fontSize = 9.sp
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
+                itemsIndexed(rows) { rowIndex, row ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(
+                                if (rowIndex % 2 == 0) Color.Transparent
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.14f)
                             )
-                            columns.indices.forEach { column ->
-                                val value = row.getOrNull(column) ?: ""
-                                Text(
-                                    value,
-                                    modifier = Modifier.width(cellWidth)
-                                        .clickable { onCellClick(value) }
-                                        .padding(horizontal = 6.dp),
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontFamily = FontFamily.Monospace, fontSize = 11.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            .padding(vertical = 5.dp)
+                    ) {
+                        Text(
+                            (startIndex + rowIndex + 1).toString(),
+                            modifier = Modifier.width(indexWidth).padding(start = 6.dp),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace, fontSize = 9.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        Row(Modifier.weight(1f).horizontalScroll(horizontal)) {
+                            Row(Modifier.width(tableWidth)) {
+                                columns.indices.forEach { column ->
+                                    val value = row.getOrNull(column) ?: ""
+                                    Text(
+                                        value,
+                                        modifier = Modifier.width(cellWidth)
+                                            .clickable { onCellClick(value) }
+                                            .padding(horizontal = 6.dp),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = FontFamily.Monospace, fontSize = 11.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                     }
-                    if (rows.isEmpty()) {
-                        item {
-                            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                WorkStatus("（无数据）")
-                            }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                }
+                if (rows.isEmpty()) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                            WorkStatus("（无数据）")
                         }
                     }
                 }
             }
         }
+        WorkVerticalScrollbar(
+            state = state,
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp)
+        )
     }
 }

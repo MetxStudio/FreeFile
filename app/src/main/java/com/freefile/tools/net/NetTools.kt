@@ -49,17 +49,17 @@ import java.net.Socket
 import java.util.concurrent.TimeUnit
 
 /**
- * C3 网络工具（F41 NPMan）：请求构建器 + 响应查看 + 历史 + 连通性测试。
+ * C3 网络工具（F41 FreePing）：请求构建器 + 响应查看 + 历史 + 连通性测试。
  * 面向接口联调：支持自定义方法/头/体，JSON 自动格式化，响应头与耗时一目了然。
  */
 val netTools: List<ToolDef> = listOf(
     ToolDef(
         id = "npman",
-        name = "NPMan 网络请求",
+        name = "FreePing 网络请求",
         description = "HTTP 请求构建、响应查看、历史记录与连通性测试",
         group = ToolGroup.DEVICE,
         icon = Icons.Rounded.Language
-    ) { NpmanPage(it) }
+    ) { FreePingPage(it) }
 )
 
 private data class NetRecord(
@@ -73,7 +73,7 @@ private data class NetRecord(
 )
 
 @Composable
-private fun NpmanPage(session: ToolSession) {
+private fun FreePingPage(session: ToolSession) {
     val scope = rememberCoroutineScope()
     var method by remember { mutableStateOf("GET") }
     var url by remember { mutableStateOf("https://httpbin.org/get") }
@@ -90,9 +90,10 @@ private fun NpmanPage(session: ToolSession) {
     var host by remember { mutableStateOf("8.8.8.8") }
     var port by remember { mutableStateOf("53") }
     var pingResult by remember { mutableStateOf<String?>(null) }
+    var pingLoading by remember { mutableStateOf(false) }
 
     fun send() {
-        if (url.isBlank()) return
+        if (loading || url.isBlank()) return
         loading = true
         error = null
         scope.launch {
@@ -117,7 +118,7 @@ private fun NpmanPage(session: ToolSession) {
         }
     }
 
-    ToolPage(title = "NPMan 网络请求", onBack = { session.back() }) {
+    ToolPage(title = "FreePing 网络请求", onBack = { session.back() }) {
         ToolHint("支持 GET/POST/PUT/PATCH/DELETE/HEAD；请求头每行一条 Key: Value；JSON 响应自动格式化。")
         OptionRow("方法", listOf("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"), method) { method = it }
         ToolTextField(url, { url = it }, "请求 URL")
@@ -162,10 +163,17 @@ private fun NpmanPage(session: ToolSession) {
             }
             ToolButton("开始探测", onClick = {
                 scope.launch {
+                    pingLoading = true
                     pingResult = "探测中…"
-                    pingResult = probeTcp(host.trim(), port.trim().toIntOrNull() ?: 80)
+                    try {
+                        pingResult = withContext(Dispatchers.IO) {
+                            probeTcp(host.trim(), port.trim().toIntOrNull() ?: 80)
+                        }
+                    } finally {
+                        pingLoading = false
+                    }
                 }
-            }, primary = false, enabled = !loading)
+            }, primary = false, enabled = !pingLoading)
             pingResult?.let { StatusBanner(it, !it.contains("失败") && !it.contains("超时")) }
         }
 

@@ -323,6 +323,8 @@ class EditorSession(
         editor.setText(tab.text)
         suppressChanges--
         editor.setTypefaceText(Typeface.MONOSPACE)
+        editor.isVerticalScrollBarEnabled = true
+        editor.isScrollbarFadingEnabled = false
         editor.setLineSeparator(tab.eol.sora)
         editor.setColorSchemeSafe()
         editor.setEditable(!tab.readOnly)

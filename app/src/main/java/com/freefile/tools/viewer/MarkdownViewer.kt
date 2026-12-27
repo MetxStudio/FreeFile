@@ -35,7 +35,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -80,6 +79,8 @@ import com.freefile.tools.kit.WorkChip
 import com.freefile.tools.kit.WorkEmpty
 import com.freefile.tools.kit.WorkIconButton
 import com.freefile.tools.kit.WorkStatus
+import com.freefile.tools.kit.WorkTextEditor
+import com.freefile.tools.kit.WorkVerticalScrollbar
 import com.freefile.util.FileOpener
 import com.freefile.vfs.VfsEntry
 import kotlinx.coroutines.launch
@@ -924,7 +925,7 @@ fun MarkdownViewerScreen(session: ToolSession) {
         }
     ) {
         when {
-            showSource -> OutlinedTextField(
+            showSource -> WorkTextEditor(
                 value = content,
                 onValueChange = {
                     content = it
@@ -935,23 +936,29 @@ fun MarkdownViewerScreen(session: ToolSession) {
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp
                 ),
-                placeholder = { Text("在此输入 Markdown 源码") }
+                placeholder = "在此输入 Markdown 源码"
             )
 
-            document.blocks.isNotEmpty() -> LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                itemsIndexed(document.blocks) { _, block ->
-                    MarkdownBlockView(
-                        block = block,
-                        refs = document.refs,
-                        onLink = { url -> openLink(url) },
-                        resolveUrl = { url -> resolveUrl(url) }
-                    )
+            document.blocks.isNotEmpty() -> Box(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 14.dp, top = 8.dp, end = 20.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    itemsIndexed(document.blocks) { _, block ->
+                        MarkdownBlockView(
+                            block = block,
+                            refs = document.refs,
+                            onLink = { url -> openLink(url) },
+                            resolveUrl = { url -> resolveUrl(url) }
+                        )
+                    }
                 }
+                WorkVerticalScrollbar(
+                    state = listState,
+                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp)
+                )
             }
 
             busy -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { BusyRow("读取中…") }

@@ -4,12 +4,24 @@ import android.content.Context
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import com.freefile.tools.kit.WorkVerticalScrollbar
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 internal data class WebEditorState(
     val charCount: Int = 0,
@@ -91,6 +103,8 @@ internal class RichEditorWebController(
             loadsImagesAutomatically = true
         }
         webView.setBackgroundColor(Color.WHITE)
+        webView.isVerticalScrollBarEnabled = false
+        webView.isScrollbarFadingEnabled = false
         webView.addJavascriptInterface(EditorBridge(), "RichEditorAndroid")
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -220,6 +234,8 @@ internal class RichEditorPreviewWebView(context: Context) : WebView(context) {
         settings.blockNetworkLoads = true
         settings.loadsImagesAutomatically = true
         setBackgroundColor(Color.WHITE)
+        isVerticalScrollBarEnabled = false
+        isScrollbarFadingEnabled = false
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
@@ -233,6 +249,46 @@ internal class RichEditorPreviewWebView(context: Context) : WebView(context) {
         renderedHtml = html
         loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
     }
+}
+
+/** WebView 系统滑块不支持可靠的触摸拖动，这里同步网页滚动位置并直接 seek。 */
+@Composable
+internal fun RichWebViewScrollbar(webView: WebView, modifier: Modifier = Modifier) {
+    var scrollY by remember { mutableIntStateOf(0) }
+    var contentRange by remember { mutableIntStateOf(0) }
+    var viewport by remember { mutableIntStateOf(0) }
+
+    fun update() {
+        scrollY = webView.scrollY
+        contentRange = (webView.contentHeight.toDouble() * webView.scale.toDouble()).roundToInt()
+        viewport = webView.height
+    }
+
+    DisposableEffect(webView) {
+        val listener = View.OnScrollChangeListener { _, _, _, _, _ -> update() }
+        webView.setOnScrollChangeListener(listener)
+        update()
+        onDispose { webView.setOnScrollChangeListener(null) }
+    }
+    // 页面加载、图片和 contenteditable 输入都会改变内容高度，低频同步这些无滚动事件的变化。
+    LaunchedEffect(webView) {
+        while (true) {
+            update()
+            delay(250)
+        }
+    }
+
+    val maxScroll = (contentRange - viewport).coerceAtLeast(0)
+    if (maxScroll <= 0 || viewport <= 0) return
+    WorkVerticalScrollbar(
+        progress = scrollY.toFloat() / maxScroll,
+        thumbFraction = viewport.toFloat() / contentRange.coerceAtLeast(1),
+        modifier = modifier,
+        onSeek = { fraction ->
+            webView.scrollTo(webView.scrollX, (fraction * maxScroll).roundToInt())
+            update()
+        }
+    )
 }
 
 private const val EDITOR_SHELL = """<!doctype html>

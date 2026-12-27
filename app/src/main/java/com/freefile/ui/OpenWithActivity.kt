@@ -812,7 +812,7 @@ private fun OpenWithScreen(
         toolSystem("app_manager", Icons.Rounded.Apps, "应用管理", "查看、启动、禁用、卸载应用并提取 APK")
         toolSystem("process_manager", Icons.Rounded.Memory, "进程管理", "查看运行进程与内存占用，结束进程")
         toolSystem("apk_installer", Icons.Rounded.InstallMobile, "APK 安装", "系统安装器或 Shizuku/Root 静默安装")
-        toolSystem("npman", Icons.Rounded.Language, "NPMan 网络请求", "HTTP 联调、响应查看与连通性测试")
+        toolSystem("npman", Icons.Rounded.Language, "FreePing 网络请求", "HTTP 联调、响应查看与连通性测试")
     }
     val defaultAction = actions.firstOrNull { it.id == defaultActionId }
     val recommended = actions.filter { it.enabled }.take(4)
