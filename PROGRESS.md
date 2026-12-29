@@ -1,23 +1,23 @@
 # FreeFile2 开发进度
 
-> 最后更新：2026-10-31  
-> 当前版本：v1.0  
-> 当前阶段：核心功能完成，准备开源  
+> 最后更新：2026-12-29  
+> 当前版本：X2-r1（versionCode 3）  
+> 当前阶段：打开方式工具箱验收完成，发布 X2-r1  
 > 说明：本文档记录内部开发进度。点九编辑器、VirtualBox、DOCX 查看器属于内部预留能力，暂不对外公布。
 
 ## 当前状态
 
 | 项目 | 状态 |
 | --- | --- |
-| 代码规模 | 129 个 Kotlin 文件，约 32,474 行（仅统计 `app/src/main/java`） |
+| 代码规模 | 196 个 Kotlin 文件，约 60,484 行（仅统计 `app/src/main/java`） |
 | 多语言 | 中文 889 条、英文 888 条字符串资源 |
 | 单元测试 | 6 个测试文件（Agent 路径校验、参数与结果、确认门、逆操作） |
-| 编译 | `:app:compileDebugKotlin` BUILD SUCCESSFUL（2026-10-31 验证） |
-| 打包 | `:app:assembleDebug` BUILD SUCCESSFUL（2026-10-31 验证，产物 `app-debug.apk`） |
+| 编译 | `:app:compileDebugKotlin` BUILD SUCCESSFUL（2026-12-29 验证） |
+| 打包 | `:app:assembleDebug` BUILD SUCCESSFUL（2026-12-29 验证，产物 `app-debug.apk`） |
 | 静态检查 | 项目未配置 ktlint / detekt |
-| 真机回归 | 待执行 |
+| 真机回归 | X2-r1 工具箱批次真机验证通过（2026-12-29） |
 
-已交付的用户功能包括：双窗格文件管理、Root / Shizuku / 本地引擎、搜索与索引、压缩解压、WebDAV / FTP / SMB / S3、局域网快传、终端、脚本、文本与富文本编辑、媒体查看器、PDF 查看器、网页查看器、文件加密、工具托盘与 APK 启动器、AI 文件管理 Agent、Gallery 文档中心与中英文切换。
+已交付的用户功能包括：双窗格文件管理、Root / Shizuku / 本地引擎、搜索与索引、压缩解压、WebDAV / FTP / SMB / S3、局域网快传、终端、脚本、文本与富文本编辑、媒体查看器、PDF 查看器、网页查看器、文件加密、工具托盘与 APK 启动器、AI 文件管理 Agent、Gallery 文档中心与中英文切换。X2-r1 新增 Hex 快捷编辑、Markdown 查看器、Office 版式预览、FreePing、SO / ELF 结构查看、标尺 / 水平仪、分贝计与图片取色。
 
 内部预留、暂不对外公布的能力：点九编辑器、VirtualBox 虚拟容器、DOCX 查看器。
 
@@ -186,3 +186,4 @@
 | 版本 | 日期 | 主要内容 |
 | --- | --- | --- |
 | v1.0 | 2026-10 | 双窗格文件管理、权限引擎、搜索、压缩、网络存储、终端、脚本、编辑器、媒体 / PDF / 网页查看、文件加密、工具托盘、AI Agent、Gallery 与中英文 |
+| X2-r1 | 2026-12 | 打开方式工具箱升级：可拖动纵向滚动条、Hex 快捷键盘与物理键盘编辑、Markdown 稳定性、Office 版式预览、FreePing 更名、SO / ELF 结构查看、标尺 / 水平仪、分贝计、图片取色与一批稳定性修复 |

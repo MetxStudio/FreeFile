@@ -1,7 +1,9 @@
 package com.freefile.tools.host
 
 import com.freefile.tools.apps.appTools
+import com.freefile.tools.binary.elfTools
 import com.freefile.tools.compare.compareTools
+import com.freefile.tools.device.deviceTools
 import com.freefile.tools.docs.docTools
 import com.freefile.tools.net.netTools
 import com.freefile.tools.security.securityTools
@@ -22,6 +24,8 @@ object ToolCatalog {
         addAll(appTools)
         addAll(netTools)
         addAll(docTools)
+        addAll(deviceTools)
+        addAll(elfTools)
     }
 
     fun find(id: String): ToolDef? = all.firstOrNull { it.id == id }

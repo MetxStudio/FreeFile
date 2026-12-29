@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84" alt="Platform">
   <img src="https://img.shields.io/badge/minSdk-24-3DDC84" alt="minSdk 24">
-  <img src="https://img.shields.io/badge/version-v1.0-blue" alt="Version v1.0">
+  <img src="https://img.shields.io/badge/version-X2--r1-blue" alt="Version X2-r1">
   <img src="https://img.shields.io/badge/license-MIT-yellow" alt="MIT License">
 </p>
 
@@ -79,6 +79,10 @@ FreeFile 以 **双窗格 + 标签页** 为核心交互，面向需要高效率�
 
 - **文本编辑器**：搜索 / 替换 / 全部替换、正则、全词匹配、区分大小写、行号、跳转指定行、字号调节、多编码、大文件流畅模式（超过 1MB 截断加载）
 - **富文本编辑器**：基于 richeditor-compose，支持 HTML / Markdown / 纯文本编辑与格式互转、超链接插入
+- **Hex 编辑器**：8 字节/行十六进制网格、物理键盘半字节输入、按偏移跳转、撤销 / 重做；不超过 256 KiB 的可写文件可直接点击字节，用专用 0–F 键盘在输入框中快速改写
+- **Markdown 查看器**：源码 / 预览双模式，渲染标题、列表、表格、代码块、引用与链接，超长行与深层嵌套自动降级
+- **代码编辑器**：基于 sora-editor 的语法高亮与多标签会话
+- **可拖动滚动条**：文本、Hex、Markdown、JSON / XML、数据库结果、对比视图及富文本可视化编辑区均提供纵向滚动条
 - **媒体查看器**：图片 / 视频 / 音频统一浏览
   - 图片：双指缩放、双击放大、拖拽平移、旋转、设为壁纸
   - 视频：ExoPlayer 播放、进度与全屏、0.5x–2x 倍速、单集循环、音轨 / 字幕切换、画中画（PiP）
@@ -86,6 +90,14 @@ FreeFile 以 **双窗格 + 标签页** 为核心交互，面向需要高效率�
   - 详情：分辨率、时长、EXIF 拍摄时间、设备、位置、艺术家、专辑等
 - **PDF 查看器**：垂直滚动、双击缩放、放大 / 缩小、页码跳转、分享、文件详情
 - **网页查看器**：多标签浏览、侧拉栏管理标签、地址栏搜索、前进 / 后退 / 刷新、网页下载与实时进度、内置浏览器设置（JS、存储、缩放、字体、UA、代理、混合内容等）、证书错误确认、eruda 调试控制台
+
+### 文件工具箱
+
+- **Office 版式预览**：DOCX / DOCM、XLSX / XLSM、PPTX / PPTM 在本地解析为 HTML 渲染，保留纸张页面、表格、样式、图片、多工作表与幻灯片定位布局，不依赖第三方 Office 库
+- **文档与字体**：OFD、PDF、SVG、字体文件预览
+- **结构化查看**：JSON / XML 格式化与校验、SQLite 数据库浏览与 SQL 查询、文本与 Hex 差异对比、SO / ELF 结构（ELF 头、程序头、节表、符号表、动态依赖库）
+- **网络联调**：FreePing HTTP 请求与响应查看、TCP 端口连通性探测
+- **设备工具**：屏幕标尺 / 水平仪、分贝计、图片取色（HEX / RGB / HSL）
 
 ### 文件加密
 

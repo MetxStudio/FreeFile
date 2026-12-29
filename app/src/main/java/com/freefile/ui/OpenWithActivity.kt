@@ -38,18 +38,21 @@ import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DataObject
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.QrCode
@@ -57,6 +60,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.TextFields
@@ -760,6 +764,8 @@ private fun OpenWithScreen(
     val isOfd = singleFile && extension == "ofd"
     val isOffice = singleFile && extension in setOf("docx", "docm", "xlsx", "xlsm", "pptx", "pptm")
     val isDb = singleFile && extension in setOf("db", "sqlite", "sqlite3")
+    val isElf = singleFile && (extension in setOf("so", "elf") || entry.name.contains(".so."))
+    val isImage = singleFile && extension in setOf("png", "jpg", "jpeg", "webp", "bmp", "gif")
     val anyDir = files.any { it.isDirectory }
     val multiFiles = files.size >= 2 && files.none { it.isDirectory }
     val multiDirs = files.count { it.isDirectory } >= 2
@@ -794,6 +800,8 @@ private fun OpenWithScreen(
         tool("db_editor", Icons.Rounded.Storage, "数据库编辑器", "浏览 SQLite 表并执行查询", isDb, "请选择 SQLite 数据库")
         tool("ofd_viewer", Icons.Rounded.Description, "OFD 预览", "解析 OFD 版式文档", isOfd, "请选择 OFD 文件")
         tool("office_viewer", Icons.Rounded.Slideshow, "Office 预览", "预览 DOCX、XLSX 和 PPTX", isOffice, "请选择 Office 文件")
+        tool("elf_inspector", Icons.Rounded.BugReport, "SO / ELF 结构查看", "解析 ELF 头、节表、符号与依赖", isElf, "请选择 .so 或 ELF 文件")
+        tool("image_color_picker", Icons.Rounded.Palette, "图片取色", "点按图片读取 HEX、RGB 与 HSL", isImage, "请选择图片文件")
         tool("text_compare", Icons.Rounded.Code, "文本对比", "查看两个文本文件的行级差异", multiFiles, "请选择两个或更多文本文件")
         tool("hex_compare", Icons.Rounded.Memory, "Hex 对比", "流式比较两个文件的二进制差异", files.size == 2 && files.none { it.isDirectory }, "请选择两个文件")
         tool("folder_compare", Icons.Rounded.Folder, "文件夹对比", "比较两个目录的新增、删除和修改", multiDirs, "请选择两个文件夹")
@@ -813,6 +821,8 @@ private fun OpenWithScreen(
         toolSystem("process_manager", Icons.Rounded.Memory, "进程管理", "查看运行进程与内存占用，结束进程")
         toolSystem("apk_installer", Icons.Rounded.InstallMobile, "APK 安装", "系统安装器或 Shizuku/Root 静默安装")
         toolSystem("npman", Icons.Rounded.Language, "FreePing 网络请求", "HTTP 联调、响应查看与连通性测试")
+        toolSystem("decibel_meter", Icons.Rounded.GraphicEq, "分贝计", "麦克风采集环境噪声并绘制曲线")
+        toolSystem("ruler_level", Icons.Rounded.Straighten, "标尺 / 水平仪", "屏幕标尺与加速度计水平仪")
     }
     val defaultAction = actions.firstOrNull { it.id == defaultActionId }
     val recommended = actions.filter { it.enabled }.take(4)

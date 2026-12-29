@@ -323,8 +323,9 @@ class EditorSession(
         editor.setText(tab.text)
         suppressChanges--
         editor.setTypefaceText(Typeface.MONOSPACE)
-        editor.isVerticalScrollBarEnabled = true
-        editor.isScrollbarFadingEnabled = false
+        // 使用 sora-editor 自绘的可拖动滚动条；不要调用 View 的 setScrollbarFadingEnabled，
+        // 纯代码创建的视图没有系统 ScrollBarDrawable，会在绘制时抛 NullPointerException。
+        editor.setScrollBarEnabled(true)
         editor.setLineSeparator(tab.eol.sora)
         editor.setColorSchemeSafe()
         editor.setEditable(!tab.readOnly)

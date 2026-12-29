@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84" alt="Platform">
   <img src="https://img.shields.io/badge/minSdk-24-3DDC84" alt="minSdk 24">
-  <img src="https://img.shields.io/badge/version-v1.0-blue" alt="Version v1.0">
+  <img src="https://img.shields.io/badge/version-X2--r1-blue" alt="Version X2-r1">
   <img src="https://img.shields.io/badge/license-MIT-yellow" alt="MIT License">
 </p>
 
@@ -79,6 +79,10 @@ The app is written in Kotlin with Jetpack Compose and follows an MVI architectur
 
 - **Text editor**: search, replace, replace all, regular expressions, whole-word matching, case sensitivity, line numbers, jump to line, font-size adjustment, multiple encodings, and a large-file mode (files over 1 MB are truncated on load)
 - **Rich-text editor**: based on richeditor-compose, with HTML / Markdown / plain-text editing, format conversion, and hyperlink insertion
+- **Hex editor**: 8-byte-per-row hex grid, physical-keyboard nibble input, offset jump, undo / redo; writable files up to 256 KiB can be edited by tapping a byte and typing in a two-digit field with a dedicated 0–F keypad
+- **Markdown viewer**: source / preview modes rendering headings, lists, tables, code blocks, quotes, and links, with graceful degradation for very long lines and deep nesting
+- **Code editor**: syntax highlighting and multi-tab sessions powered by sora-editor
+- **Draggable scrollbars**: vertical scrollbars in text, hex, Markdown, JSON / XML, database results, comparison views, and the rich-text visual editing surface
 - **Media viewer**: unified image, video, and audio browsing
   - Images: pinch zoom, double-tap zoom, pan, rotation, and set as wallpaper
   - Video: ExoPlayer playback, progress and fullscreen, 0.5x–2x speed, single-item loop, audio and subtitle track selection, and Picture-in-Picture
@@ -86,6 +90,14 @@ The app is written in Kotlin with Jetpack Compose and follows an MVI architectur
   - Details: resolution, duration, EXIF capture time, camera, location, artist, and album
 - **PDF viewer**: vertical scrolling, double-tap zoom, zoom in/out, page jump, sharing, and file details
 - **Web viewer**: multi-tab browsing, a drawer for tab management, address-bar search, back/forward/refresh, downloads with live progress, browser settings (JavaScript, storage, zoom, fonts, user agent, proxy, mixed content, and more), certificate-error confirmation, and an eruda debugging console
+
+### File toolbox
+
+- **Office layout preview**: DOCX / DOCM, XLSX / XLSM, and PPTX / PPTM are parsed locally into HTML, preserving page size and margins, tables, styles, images, multiple worksheets, and positioned slide layouts without a third-party Office library
+- **Documents and fonts**: OFD, PDF, SVG, and font-file preview
+- **Structured inspection**: JSON / XML formatting and validation, SQLite browsing with SQL queries, text and hex diffs, and SO / ELF structure (ELF header, program headers, section table, symbols, dynamic dependencies)
+- **Network debugging**: FreePing HTTP request / response inspection and TCP port probing
+- **Device tools**: on-screen ruler and spirit level, sound-level meter, and image color picker (HEX / RGB / HSL)
 
 ### File encryption
 

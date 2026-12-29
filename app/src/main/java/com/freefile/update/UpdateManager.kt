@@ -32,9 +32,9 @@ import java.io.IOException
  * 版本 JSON 格式（由阿里云 bucket 托管）：
  * ```json
  * {
- *   "versionName": "FreeFile X1",
+ *   "versionName": "FreeFile X2-r1",
  *   "versionCode": 2,
- *   "downloadUrl": "https://github.com/MetxStudio/FreeFile/releases/download/vX1/freefile.apk",
+ *   "downloadUrl": "https://github.com/MetxStudio/FreeFile/releases/download/vX2-r1/freefile.apk",
  *   "releaseNotes": "更新内容...",
  *   "fileSize": 12345678
  * }
